@@ -1,6 +1,7 @@
 package com.feldman.ha.ui.navigation
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.adaptive.WindowAdaptiveInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -26,8 +27,11 @@ fun AppNavHost(
     navigationState: MotionNavigationState<Dest>,
     dashboardBackgroundColor: Color,
     modifier: Modifier = Modifier,
-    // The adaptive strategy requires an Activity or WindowContext.
-    adaptive: Boolean = true
+    // The adaptive strategy resolves the window through the local Context. Hosts that have no
+    // Activity (the screensaver's DreamService) pass [windowAdaptiveInfo] instead of being pushed
+    // onto the non-adaptive path, which loses panes, sheet blur and the shared sheet host state.
+    adaptive: Boolean = true,
+    windowAdaptiveInfo: WindowAdaptiveInfo? = null
 ) {
     if (adaptive) {
         val colors = MaterialTheme.colorScheme
@@ -48,6 +52,7 @@ fun AppNavHost(
             destinations = destinations,
             navigationState = navigationState,
             modifier = modifier,
+            windowAdaptiveInfo = windowAdaptiveInfo,
             additionalEntryDecorators = listOf(dashboardBackground)
         )
         return

@@ -48,6 +48,10 @@ import com.feldman.ha.api.getStoredApi
 import com.feldman.ha.api.provideHAApi
 import com.feldman.ha.data.HAEntity
 import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material3.adaptive.Posture
+import androidx.compose.material3.adaptive.WindowAdaptiveInfo
+import androidx.window.core.layout.WindowSizeClass
 import androidx.compose.ui.graphics.Color
 import com.feldman.ha.ui.cards.CardSurface
 import com.feldman.ha.ui.cards.LocalCardSurfaceOverride
@@ -698,16 +702,27 @@ private fun StandbyHomeDashboard(
             LocalAppState provides appState,
             LocalNavigationEventDispatcherOwner provides navEventOwner
         ) {
-            // adaptive=false: the DreamService is not a UI context, so the list-detail
-            // strategy's WindowInfoTracker call would crash the dream on every composition.
-            AppNavHost(
-                backStack = backStack,
-                destinations = destinations,
-                navigationState = navigationState,
-                dashboardBackgroundColor = Color.Black,
-                modifier = Modifier.fillMaxSize(),
-                adaptive = false
-            )
+            // Adaptive, but never asking the platform for the window: a DreamService is not a
+            // UI context, so currentWindowAdaptiveInfoV2 cannot resolve one and would take the
+            // dream down. The size is already known here, so the info is built from it and handed
+            // over. Going non-adaptive instead cost the panes that put a sheet on one side, and
+            // with them the shared sheet host state that carries the background blur and the
+            // sheet's own surface treatment.
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val dreamAdaptiveInfo = WindowAdaptiveInfo(
+                    windowSizeClass = WindowSizeClass(maxWidth.value, maxHeight.value),
+                    windowPosture = Posture()
+                )
+                AppNavHost(
+                    backStack = backStack,
+                    destinations = destinations,
+                    navigationState = navigationState,
+                    dashboardBackgroundColor = Color.Black,
+                    modifier = Modifier.fillMaxSize(),
+                    adaptive = true,
+                    windowAdaptiveInfo = dreamAdaptiveInfo
+                )
+            }
         }
 
         SnackbarHost(
