@@ -315,9 +315,13 @@ fun FactoryCard(
         if (!stateTemplate.isNullOrBlank()) {
             evaluateStateTemplate(stateTemplate, entity, allEntities)
         } else {
-            val stateAliasMap = spec.rows.filterIsInstance<PickerRowSpec>().firstOrNull()?.stateAliases
-            val baseState = stateAliasMap?.get(entity.state)?.replaceFirstChar { it.uppercase() }
-                ?: formatEntityState(entity)
+            // Deliberately NOT the picker's stateAliases. Those map a state onto the id of the
+            // action that produces it — "locked" -> "lock", "off" -> "0", "armed_home" ->
+            // "arm_home" — so the matching pill can be drawn as selected. Read as a label they
+            // name a command rather than a state, which is why a locked door read "Lock", an idle
+            // fan read "0" and a disarmed alarm read "Disarm". The sheet always showed the plain
+            // state and read correctly; the card now agrees with it.
+            val baseState = formatEntityState(entity)
             val battery = (entity.attributes["battery_level"] ?: entity.attributes["battery"])?.toString()
             if (battery != null) "$baseState • $battery%" else baseState
         }
