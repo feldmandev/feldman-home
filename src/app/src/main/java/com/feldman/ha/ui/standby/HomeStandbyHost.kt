@@ -667,7 +667,15 @@ private fun StandbyHomeDashboard(
         onAddEntity = onAddEntity,
         onRemoveEntity = onRemoveEntity,
         // Tapping empty dashboard space exits the screensaver (cards keep their own taps).
-        onDashboardBackgroundTap = { onDismiss() },
+        //
+        // Only while the dashboard is actually the top destination. This handler lives on the
+        // dashboard column, which stays composed underneath an open sheet, so any touch the sheet
+        // did not consume itself — its padding, the space around a control, a drag that ended on
+        // nothing — fell through to here and tore down the whole screensaver instead of doing
+        // nothing. Read the stack at tap time rather than capturing it, so it cannot go stale.
+        onDashboardBackgroundTap = {
+            if (backStack.backStack.lastOrNull() is AppDest.Dashboard) onDismiss()
+        },
         // Standby chrome: never the Home top bar or page tabs; while editing, Dashboard's
         // floating toolbar carries the done/remove/configure/settings actions. Card settings
         // render inline so they follow the screensaver's visual rotation.

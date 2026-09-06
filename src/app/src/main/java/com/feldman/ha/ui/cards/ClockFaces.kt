@@ -206,7 +206,11 @@ private fun SplitClockFace(
     ) {
         val hasSupportingInfo = showDate || !nextAlarmText.isNullOrEmpty()
         val layoutScale = userScale.coerceIn(0.5f, 1.5f)
-        val safeMaxWidth = (maxWidth - 12.dp).coerceAtLeast(1.dp)
+        // Breathing room on the horizontal axis expressed the same way as the vertical one
+        // below, so both insets come out equal. This was a flat 12dp, which had no vertical
+        // counterpart: the auto width solver fits the digits at full height, so height is always
+        // tight and every bit of that fixed 12dp showed up as extra space at the sides.
+        val safeMaxWidth = (maxWidth * 0.97f).coerceAtLeast(1.dp)
         val clockHeight = maxHeight * (
             (if (hasSupportingInfo) 0.86f else 0.97f) * layoutScale
         ).coerceAtMost(0.97f)
