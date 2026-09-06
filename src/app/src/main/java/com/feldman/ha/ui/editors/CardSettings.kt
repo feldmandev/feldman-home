@@ -2022,6 +2022,14 @@ fun FactoryCardSettings(
                             }
                         }
 
+                        // Contrast beneath the floating save dock, the same gradient the
+                        // navigation bar uses. Without it content scrolls straight into the dock
+                        // with nothing separating the two.
+                        if (editingRowId == null) BottomBarContrastOverlay(
+                            height = 104.dp,
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+
                         if (editingRowId == null) ConfigureCardSaveDock(
                             pageScrollState = scrollState,
                             text = when {
