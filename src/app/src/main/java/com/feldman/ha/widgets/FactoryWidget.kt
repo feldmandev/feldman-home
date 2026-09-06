@@ -205,22 +205,49 @@ private fun MutablePreferences.clearOptimisticRow(rowId: String) {
     }
 }
 
+/**
+ * How long an unsettled optimistic value may keep overriding what the server reports.
+ *
+ * The retry worker rolls its value back when the call fails, so this only has to catch what it
+ * cannot: the process dying mid-flight, or an entity that simply never reports the value back.
+ * Without a bound, one such case pins the row to the tapped value permanently.
+ */
+private const val OPTIMISTIC_MAX_AGE_MS = 90_000L
+
+private fun MutablePreferences.optimisticExpired(): Boolean {
+    val since = this[FACT_LAST_INTERACTION] ?: return false
+    return System.currentTimeMillis() - since > OPTIMISTIC_MAX_AGE_MS
+}
+
 private fun MutablePreferences.writeOptimisticAwareInt(rowId: String, remoteValue: Int) {
     val optimisticValue = safeInt(FACT_OPTIMISTIC_INT)
-    if (this[FACT_OPTIMISTIC_ROW] == rowId && optimisticValue != null) {
+    if (this[FACT_OPTIMISTIC_ROW] == rowId && optimisticValue != null && !optimisticExpired()) {
         this[rowKey(rowId)] = optimisticValue
         if (remoteValue == optimisticValue) clearOptimisticRow(rowId)
     } else {
+        clearOptimisticRow(rowId)
         this[rowKey(rowId)] = remoteValue
     }
 }
 
-private fun MutablePreferences.writeOptimisticAwareString(rowId: String, remoteValue: String) {
+private fun MutablePreferences.writeOptimisticAwareString(
+    rowId: String,
+    remoteValue: String,
+    aliases: Map<String, String> = emptyMap()
+) {
     val optimisticValue = safeString(FACT_OPTIMISTIC_STRING)
-    if (this[FACT_OPTIMISTIC_ROW] == rowId && optimisticValue != null) {
+    if (this[FACT_OPTIMISTIC_ROW] == rowId && optimisticValue != null && !optimisticExpired()) {
         this[rowStringKey(rowId)] = optimisticValue
-        if (remoteValue == optimisticValue) clearOptimisticRow(rowId)
+        // Settle against the remote value translated into the SAME vocabulary as the optimistic
+        // one. The optimistic value is the picker option's id ("unlock"); the entity reports its
+        // state ("unlocked"), and only the row's stateAliases relate the two — previously just at
+        // render time. Compared raw they could never be equal, so on a lock the marker never
+        // cleared and every later sync re-pinned the row to the tapped value: the widget stopped
+        // showing the real state for good, which is why locks were the ones that "just won't
+        // update".
+        if ((aliases[remoteValue] ?: remoteValue) == optimisticValue) clearOptimisticRow(rowId)
     } else {
+        clearOptimisticRow(rowId)
         this[rowStringKey(rowId)] = remoteValue
     }
 }
@@ -847,7 +874,11 @@ fun mapHAEntityToPreferences(state: HAEntity, spec: WidgetSpec, prefs: androidx.
                     if (row is CounterRowSpec && intVal != null) {
                         prefs.writeOptimisticAwareInt(row.id, intVal)
                     } else {
-                        prefs.writeOptimisticAwareString(row.id, attrVal)
+                        prefs.writeOptimisticAwareString(
+                            row.id,
+                            attrVal,
+                            (row as? PickerRowSpec)?.stateAliases.orEmpty()
+                        )
                     }
                     mappedCount++
                 }
