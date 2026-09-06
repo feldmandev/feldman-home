@@ -251,7 +251,17 @@ private fun SplitClockFace(
             }
         }
         val availableWidthPx = (rowWidthPx - timeSpacingPx).coerceAtLeast(0f)
-        val hourBoxWidthPx = availableWidthPx * if (is24Hour) 0.50f else 0.60f
+        // Split the row in the ratio the glyphs actually occupy, not a fixed 60/40. A fixed split
+        // caps the font at whichever half runs out of room first and leaves the other half
+        // part-empty, and that leftover is what showed up as wider gaps at the sides of the card.
+        val hourBoxWidthPx = availableWidthPx * clockHourWidthFraction(
+            baseTypeface = baseTypeface,
+            hourWeight = hourWeight,
+            minuteWeight = minuteWeight,
+            width = selectedFontWidth,
+            roundness = scaledRoundness,
+            is24Hour = is24Hour
+        )
         val minuteStartPx = hourBoxWidthPx + timeSpacingPx
         val rightBoxWidthPx = (rowWidthPx - minuteStartPx).coerceAtLeast(1f)
         val hourCapacity = remember(
@@ -509,6 +519,45 @@ private data class FittedClockGlyph(
  * digits keeps the result stable as the displayed time changes while still using the font's
  * real variable-axis outlines instead of an approximate aspect-ratio mapping.
  */
+/** Width/height of "88" on the font's real outlines at these variable-axis settings. */
+private fun clockGlyphAspect(
+    baseTypeface: Typeface,
+    weight: Int,
+    width: Float,
+    roundness: Float
+): Float {
+    val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.SUBPIXEL_TEXT_FLAG).apply {
+        typeface = baseTypeface
+        textSize = 1_000f
+        fontVariationSettings = "'wght' $weight, 'wdth' $width, 'ROND' $roundness, 'slnt' 0"
+        fontFeatureSettings = "'pnum' 1, 'tnum' 0"
+    }
+    val path = AndroidPath()
+    paint.getTextPath("88", 0, 2, 0f, 0f, path)
+    val bounds = AndroidRectF().also { path.computeBounds(it, true) }
+    return bounds.width() / bounds.height().coerceAtLeast(1f)
+}
+
+/**
+ * How much of the time row the hour should take, from what the two halves really measure at the
+ * chosen font width — the minute is drawn shorter on a 12-hour face, so it needs proportionally
+ * less width.
+ */
+private fun clockHourWidthFraction(
+    baseTypeface: Typeface,
+    hourWeight: Int,
+    minuteWeight: Int,
+    width: Float,
+    roundness: Float,
+    is24Hour: Boolean
+): Float {
+    val hourNatural = clockGlyphAspect(baseTypeface, hourWeight, width, roundness)
+    val minuteNatural = (if (is24Hour) 1f else 0.60f) *
+        clockGlyphAspect(baseTypeface, minuteWeight, width, roundness)
+    val total = (hourNatural + minuteNatural).coerceAtLeast(0.0001f)
+    return (hourNatural / total).coerceIn(0.25f, 0.85f)
+}
+
 private fun automaticClockFontWidth(
     baseTypeface: Typeface,
     hourWeight: Int,
@@ -533,14 +582,15 @@ private fun automaticClockFontWidth(
     }
 
     val availableTimeWidth = (availableWidthPx - spacingPx).coerceAtLeast(1f)
-    val hourBoxWidth = availableTimeWidth * if (is24Hour) 0.50f else 0.60f
-    val minuteBoxWidth = (availableTimeWidth - hourBoxWidth).coerceAtLeast(1f)
 
+    // Both halves are measured against the row as a whole. Requiring each to fit its own fixed
+    // share meant the tighter one decided the font width while the looser one stayed part-empty,
+    // so the digits never reached the sides however much room the card had.
     fun fitsAtFullHeight(width: Float): Boolean {
         val hourWidth = availableHeightPx * glyphAspect(hourWeight, width)
         val minuteHeight = availableHeightPx * if (is24Hour) 1f else 0.60f
         val minuteWidth = minuteHeight * glyphAspect(minuteWeight, width)
-        return hourWidth <= hourBoxWidth && minuteWidth <= minuteBoxWidth
+        return hourWidth + minuteWidth <= availableTimeWidth
     }
 
     var minimum = 25f
