@@ -10,7 +10,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
@@ -20,10 +23,17 @@ import com.feldman.motion.MotionTheme
 class HomeStandbyService :
     DreamService(),
     LifecycleOwner,
-    SavedStateRegistryOwner {
+    SavedStateRegistryOwner,
+    // Navigation 3 scopes a ViewModelStore per back-stack entry, so the host requires an owner on
+    // the view tree. A DreamService is not a ComponentActivity and brings none of its own, which is
+    // what actually made the adaptive host unusable here — not the window lookup the old comment
+    // blamed. Without this the dream dies on the first composition with
+    // "No ViewModelStoreOwner was provided via LocalViewModelStoreOwner".
+    ViewModelStoreOwner {
 
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val savedStateController = SavedStateRegistryController.create(this)
+    override val viewModelStore = ViewModelStore()
 
     override val lifecycle: Lifecycle
         get() = lifecycleRegistry
@@ -62,6 +72,7 @@ class HomeStandbyService :
         val root = FrameLayout(this).apply {
             setViewTreeLifecycleOwner(this@HomeStandbyService)
             setViewTreeSavedStateRegistryOwner(this@HomeStandbyService)
+            setViewTreeViewModelStoreOwner(this@HomeStandbyService)
         }
         val content = ComposeView(this).apply {
             setContent {
@@ -91,6 +102,8 @@ class HomeStandbyService :
         if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.CREATED)) {
             lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         }
+        // The dream is torn down and rebuilt on every wake, so the store has to go with it.
+        viewModelStore.clear()
         super.onDetachedFromWindow()
     }
 }
