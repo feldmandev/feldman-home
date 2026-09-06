@@ -153,7 +153,7 @@ val FACT_PENDING_CONFIRM_AT = longPreferencesKey("fact_pending_confirm_at")
 const val CONFIRM_TIMEOUT_MS = 4_000L
 
 /** Dead time straight after arming, during which the confirming tap is ignored. */
-const val CONFIRM_GUARD_MS = 450L
+const val CONFIRM_GUARD_MS = 180L
 val FACT_ICON = stringPreferencesKey("fact_icon")
 val FACT_THEME = stringPreferencesKey("fact_theme")
 val FACT_STATE_TEMPLATE = stringPreferencesKey("fact_state_template")

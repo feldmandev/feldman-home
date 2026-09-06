@@ -90,7 +90,7 @@ private const val COUNTER_SERVICE_SEND_DELAY_MS = 450L
 private const val CONFIRM_TIMEOUT_MS = 4_000L
 
 /** Dead time straight after arming, during which the confirming tap is ignored. */
-private const val CONFIRM_GUARD_MS = 450L
+private const val CONFIRM_GUARD_MS = 180L
 
 @Composable
 fun FactoryCard(
@@ -606,10 +606,16 @@ private fun AppPickerRow(
     // Taps are ignored for a moment after arming. Without this, a double-tap lands the second
     // press before anyone has read what changed, which is exactly the misfire being guarded
     // against — the visual alone cannot prevent it.
+    //
+    // Set where the arming happens, not in the effect below: the effect runs a frame later, so a
+    // guard measured from it starts late and eats a press the person meant.
     var confirmArmedAt by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(pendingConfirmId) {
+    // Bumped by a press that lands inside the guard. That press is deliberately not acted on, but
+    // it does say someone is still here, so it restarts the auto-disarm rather than letting the
+    // window run out mid-interaction.
+    var confirmKeepAlive by remember { mutableIntStateOf(0) }
+    LaunchedEffect(pendingConfirmId, confirmKeepAlive) {
         if (pendingConfirmId != null) {
-            confirmArmedAt = System.currentTimeMillis()
             kotlinx.coroutines.delay(CONFIRM_TIMEOUT_MS)
             pendingConfirmId = null
         }
@@ -889,9 +895,13 @@ private fun AppPickerRow(
                                     } == true ||
                                     opt.confirmUnlessSupported?.let { !evaluateSupported(it, entity) } == true
                                 if (guarding) {
-                                    // Too soon after arming to be a considered press.
+                                    // Too soon after arming to be a considered press. Keep it armed
+                                    // and give the window back, so the next press is the one that
+                                    // counts instead of finding the option already disarmed.
+                                    confirmKeepAlive++
                                 } else if (requiresConfirmation && pendingConfirmId != opt.id) {
                                     pendingConfirmId = opt.id
+                                    confirmArmedAt = System.currentTimeMillis()
                                 } else {
                                     pendingConfirmId = null
                                     if (alarmCodeNeededFor(opt.id)) {
@@ -1305,10 +1315,12 @@ private fun AppButtonsRow(
     val buttons = row.buttons.filter { evaluateSupported(it.supportedIf, entity) }
     if (buttons.isEmpty()) return
     var pendingConfirmId by remember { mutableStateOf<String?>(null) }
+    // See the picker row above: armed synchronously so the guard cannot start a frame late, and a
+    // press inside the guard refreshes the window instead of being thrown away entirely.
     var confirmArmedAt by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(pendingConfirmId) {
+    var confirmKeepAlive by remember { mutableIntStateOf(0) }
+    LaunchedEffect(pendingConfirmId, confirmKeepAlive) {
         if (pendingConfirmId != null) {
-            confirmArmedAt = System.currentTimeMillis()
             delay(CONFIRM_TIMEOUT_MS)
             pendingConfirmId = null
         }
@@ -1328,9 +1340,13 @@ private fun AppButtonsRow(
                 onClick = {
                     val guarding = isArmed &&
                         System.currentTimeMillis() - confirmArmedAt < CONFIRM_GUARD_MS
-                    if (guarding) return@MotionButton
+                    if (guarding) {
+                        confirmKeepAlive++
+                        return@MotionButton
+                    }
                     if (btn.confirm && !isArmed) {
                         pendingConfirmId = btn.action
+                        confirmArmedAt = System.currentTimeMillis()
                         return@MotionButton
                     }
                     pendingConfirmId = null
