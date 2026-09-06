@@ -434,7 +434,7 @@ fun FactoryCard(
             verticalArrangement = if (visibleRows.isEmpty()) {
                 Arrangement.Center
             } else {
-                Arrangement.spacedBy(8.dp)
+                Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
             }
         ) {
             BoxWithConstraints(
