@@ -667,8 +667,25 @@ fun HomePage(
         }
     }
 
-    val measuredCardMinSpans = remember(isLandscape, cardRowHeight) {
-        mutableStateMapOf<String, Int>()
+    // Cards report the height they actually need only after their first measure, and until then
+    // they are laid out at the estimate derived from their row count. An empty map therefore meant
+    // every card whose real height differs from that estimate visibly resized a frame later —
+    // the shuffle for the first second after the screensaver (or the app) opens. Seeding from what
+    // the last run measured makes them start at the right size.
+    //
+    // Keyed by orientation and row height because a span means a different number of pixels under
+    // each, so a value cached for one must never be applied to the other.
+    val measuredSpanKeyPrefix = remember(isLandscape, cardRowHeight) {
+        "span_${if (isLandscape) "land" else "port"}_${cardRowHeight.value.toInt()}_"
+    }
+    val measuredCardMinSpans = remember(isLandscape, cardRowHeight, prefs) {
+        mutableStateMapOf<String, Int>().apply {
+            prefs.all.forEach { (key, value) ->
+                if (key.startsWith(measuredSpanKeyPrefix) && value is Int) {
+                    put(key.removePrefix(measuredSpanKeyPrefix), value)
+                }
+            }
+        }
     }
 
     CompositionLocalProvider(
@@ -1074,6 +1091,9 @@ fun HomePage(
                                 onMinimumSpanYChanged = { span ->
                                     if (measuredCardMinSpans[card.key] != span) {
                                         measuredCardMinSpans[card.key] = span
+                                        prefs.edit()
+                                            .putInt(measuredSpanKeyPrefix + card.key, span)
+                                            .apply()
                                     }
                                 },
                                 onOpenSheet = { _, _ ->
