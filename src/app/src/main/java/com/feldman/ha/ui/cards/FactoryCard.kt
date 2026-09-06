@@ -32,7 +32,12 @@ import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
+import java.math.BigDecimal
+import java.math.RoundingMode
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.round
+import kotlin.math.roundToInt
 import com.feldman.ha.R
 import com.feldman.ha.widgets.*
 import androidx.compose.ui.graphics.Brush
@@ -52,7 +57,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Spring
 import com.feldman.motion.MotionLevel
 import com.feldman.motion.MotionSpecs
-import com.feldman.motion.ThemeRepository
+import com.feldman.motion.MotionThemeRepository
 import com.feldman.motion.isDarkTheme
 import com.feldman.motion.MotionButton
 import com.feldman.motion.MotionButtonState
@@ -101,6 +106,7 @@ fun FactoryCard(
     isEdit: Boolean = false,
     onCameraNavigate: ((CameraCardConfig) -> Unit)? = null,
     onMinimumHeightChanged: (Dp) -> Unit = {},
+    rowsOnly: Boolean = false,
     // Per-card-instance key for config/name lookup. Equals entity_id for normal single
     // cards; a duplicate card of the same entity passes a distinct instance id.
     configKey: String = entity.entity_id
@@ -129,7 +135,17 @@ fun FactoryCard(
     }
 
     if (spec.style == CardStyle.CLOCK) {
-        ClockCard(config = config, modifier = modifier)
+        ClockCard(config = config, modifier = modifier, isEdit = isEdit)
+        return
+    }
+
+    if (spec.style == CardStyle.PHONE_ALARM) {
+        PhoneAlarmCard(modifier = modifier, isEdit = isEdit)
+        return
+    }
+
+    if (spec.style == CardStyle.PHONE_BATTERY) {
+        PhoneBatteryCard(modifier = modifier)
         return
     }
 
@@ -138,6 +154,10 @@ fun FactoryCard(
         val contentColor = if (config["bgColor"] != null) contentColorFor(bg) else MaterialTheme.colorScheme.onSurface
         val isVertical = config["vertical"] as? Boolean ?: false
         val iconName = config["icon"] as? String ?: "bolt"
+        val roomyButton = ((config["card_span_x"] as? Number)?.toInt() ?: 2) >= 3 ||
+            ((config["card_span_y"] as? Number)?.toInt() ?: 1) >= 2
+        val buttonIconSize = if (roomyButton) 36.dp else 28.dp
+        val buttonFontSize = if (roomyButton) 20.sp else 16.sp
         val context = LocalContext.current
         val labelBlocks = (config["label_blocks"] as? List<*>)?.filterIsInstance<Map<String, Any>>().orEmpty()
         val labelText = if (labelBlocks.isNotEmpty()) resolveLabelBlocks(labelBlocks, allEntities, context)
@@ -202,14 +222,14 @@ fun FactoryCard(
                             painter = rememberSymbolPainter(iconName.ifBlank { "bolt" }),
                             contentDescription = labelText,
                             tint = contentColor,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(buttonIconSize)
                         )
                         if (labelText.isNotBlank()) {
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 text = labelText,
                                 color = contentColor,
-                                style = MaterialTheme.typography.labelLarge,
+                                fontSize = buttonFontSize,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 2,
                                 textAlign = TextAlign.Center,
@@ -223,14 +243,14 @@ fun FactoryCard(
                             painter = rememberSymbolPainter(iconName.ifBlank { "bolt" }),
                             contentDescription = labelText,
                             tint = contentColor,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(buttonIconSize)
                         )
                         if (labelText.isNotBlank()) {
                             Spacer(Modifier.width(10.dp))
                             Text(
                                 text = labelText,
                                 color = contentColor,
-                                style = MaterialTheme.typography.titleSmall,
+                                fontSize = buttonFontSize,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
@@ -248,8 +268,8 @@ fun FactoryCard(
                 onClick = onTap,
                 modifier = modifier.fillMaxSize(),
                 vertical = isVertical,
-                fontSize = 16.sp,
-                iconSize = 26.dp,
+                fontSize = buttonFontSize,
+                iconSize = buttonIconSize,
                 defaultState = MotionButtonState(
                     backgroundColor = bg,
                     contentColor = contentColor,
@@ -342,9 +362,14 @@ fun FactoryCard(
     val isDefaultHeight = config["card_height_default"] as? Boolean != false
     val cardSpanY = if (isDefaultHeight) minSpanY else ((config["card_span_y"] as? Number)?.toInt() ?: minSpanY).coerceIn(minSpanY, 6)
     val cardSpanX = ((config["card_span_x"] as? Number)?.toInt() ?: 2).coerceIn(2, 4)
+    val roomyContent = cardSpanX >= 3 || cardSpanY > minSpanY
+    val headerHeight = if (roomyContent) 58.dp else 50.dp
+    val rowHeight = 50.dp
+    val headerIconContainerSize = if (roomyContent) 56.dp else 50.dp
+    val headerIconSize = if (roomyContent) 28.dp else 23.dp
 
     val customCardIcon = (config["icon"] as? String)?.takeIf { it.isNotBlank() }
-    val cardIcon = resolveAppIcon(customCardIcon ?: resolveEntityIcon(entity) ?: resolveStateCardIcon(entity, spec) ?: spec.iconRes ?: resolveDomainIcon(spec.domain))
+    val cardIcon = resolveAppIcon(customCardIcon ?: resolveEntityIcon(entity) ?: spec.iconRes ?: resolveDomainIcon(spec.domain))
         ?: painterResource(R.drawable.ic_help)
     val headerTextMeasurer = rememberTextMeasurer()
     val headerDensity = LocalDensity.current
@@ -352,7 +377,34 @@ fun FactoryCard(
         fontSize = 15.sp,
         fontWeight = FontWeight.SemiBold
     )
-    val stateStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 12.sp)
+    val stateStyle = MaterialTheme.typography.bodyLarge.copy(
+        fontSize = 12.sp
+    )
+
+    val renderRows: @Composable () -> Unit = {
+        visibleRows.forEach { row ->
+            key(row.id) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(rowHeight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    FactoryCardRow(row, spec, entity, api, scope, config, cardSpanY, cardSpanX, colors, allEntities, onUpdated)
+                }
+            }
+        }
+    }
+
+    if (rowsOnly) {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            renderRows()
+        }
+        return
+    }
 
     Card(
         modifier = modifier,
@@ -362,14 +414,14 @@ fun FactoryCard(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = if (visibleRows.isEmpty()) Arrangement.Center else Arrangement.SpaceBetween
         ) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 50.dp),
+                    .heightIn(min = headerHeight),
                 contentAlignment = Alignment.CenterStart
             ) {
                 val textWidthPx = with(headerDensity) {
@@ -390,7 +442,8 @@ fun FactoryCard(
                     constraints = Constraints(maxWidth = textWidthPx)
                 ).size.height
                 val textHeight = with(headerDensity) { (titleHeightPx + stateHeightPx).toDp() }
-                val requiredCardHeight = 24.dp + maxOf(50.dp, textHeight) + 58.dp * visibleRows.size
+                val requiredCardHeight = 24.dp + maxOf(headerHeight, textHeight) +
+                    (rowHeight + 8.dp) * visibleRows.size
                 SideEffect {
                     onMinimumHeightChanged(requiredCardHeight)
                 }
@@ -398,12 +451,12 @@ fun FactoryCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 50.dp),
+                        .heightIn(min = headerHeight),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(50.dp)
+                            .size(headerIconContainerSize)
                             .clip(CircleShape)
                             .background(colors.headerIcon.copy(alpha = if (colors.isDark) 0.18f else 0.12f)),
                         contentAlignment = Alignment.Center
@@ -412,7 +465,7 @@ fun FactoryCard(
                             cardIcon,
                             contentDescription = displayName,
                             tint = colors.headerIcon,
-                            modifier = Modifier.size(23.dp)
+                            modifier = Modifier.size(headerIconSize)
                         )
                     }
                     Spacer(Modifier.width(12.dp))
@@ -435,18 +488,7 @@ fun FactoryCard(
                 }
             }
 
-            visibleRows.forEach { row ->
-                key(row.id) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        FactoryCardRow(row, spec, entity, api, scope, config, cardSpanY, cardSpanX, colors, allEntities, onUpdated)
-                    }
-                }
-            }
+            renderRows()
         }
     }
 }
@@ -543,7 +585,7 @@ private fun AppPickerRow(
 ) {
     val context = LocalContext.current
     val appState = LocalAppState.current
-    val themeRepository = remember(context) { ThemeRepository(context) }
+    val themeRepository = remember(context) { MotionThemeRepository(context) }
     val motionLevel by themeRepository.motionLevel.collectAsState(initial = MotionLevel.MEDIUM)
     val motionSpecs = MotionSpecs.withLevel(motionLevel)
 
@@ -839,9 +881,16 @@ private fun AppPickerRow(
                                 // elsewhere on the card cannot leave it primed.
                                 val guarding = pendingConfirmId == opt.id &&
                                     System.currentTimeMillis() - confirmArmedAt < CONFIRM_GUARD_MS
+                                val requiresConfirmation = opt.confirm ||
+                                    opt.confirmIfToggle?.let { toggleId ->
+                                        config[toggleId] as? Boolean
+                                            ?: spec.toggles.find { it.id == toggleId }?.defaultValue
+                                            ?: false
+                                    } == true ||
+                                    opt.confirmUnlessSupported?.let { !evaluateSupported(it, entity) } == true
                                 if (guarding) {
                                     // Too soon after arming to be a considered press.
-                                } else if (opt.confirm && pendingConfirmId != opt.id) {
+                                } else if (requiresConfirmation && pendingConfirmId != opt.id) {
                                     pendingConfirmId = opt.id
                                 } else {
                                     pendingConfirmId = null
@@ -1112,8 +1161,9 @@ private fun AppCounterRow(
     val appState = LocalAppState.current
     val dynamicMin = climateCounterBound(entity, row, isMin = true)
     val dynamicMax = climateCounterBound(entity, row, isMin = false)
-    val sourceValue = entity.attributes[row.id].asCounterInt() ?: dynamicMin
-    var value by remember(entity.entity_id, row.id, sourceValue) { mutableIntStateOf(sourceValue) }
+    val step = climateCounterStep(entity, row)
+    val sourceValue = entity.attributes[row.id].asCounterDouble() ?: dynamicMin
+    var value by remember(entity.entity_id, row.id, sourceValue) { mutableDoubleStateOf(sourceValue) }
     var pendingCounterSend by remember(entity.entity_id, row.id) { mutableStateOf<Job?>(null) }
     val canDec = value > dynamicMin
     val canInc = value < dynamicMax
@@ -1127,20 +1177,21 @@ private fun AppCounterRow(
         else -> "add"
     }
 
-    fun setCounter(nextValue: Int) {
-        val coercedValue = nextValue.coerceIn(dynamicMin, dynamicMax)
+    fun setCounter(nextValue: Double) {
+        val coercedValue = roundToCounterStep(nextValue, dynamicMin, dynamicMax, step)
+        val serviceValue = coercedValue.toCounterServiceNumber()
         value = coercedValue
         pendingCounterSend?.cancel()
         pendingCounterSend = scope.launch {
             delay(COUNTER_SERVICE_SEND_DELAY_MS)
             val serviceCall = spec.actions.calls["setCounter:${row.id}"] ?: spec.actions.calls["setCounter"]
             if (serviceCall != null) {
-                val actualService = serviceCall.service.replace("{value}", coercedValue.toString())
+                val actualService = serviceCall.service.replace("{value}", serviceValue.toString())
                 val body = mutableMapOf<String, Any>("entity_id" to entity.entity_id)
                 serviceCall.params.forEach { (k, v) ->
                     body[k] = when (v) {
                         "{entity}" -> entity.entity_id
-                        "{value}"  -> coercedValue
+                        "{value}"  -> serviceValue
                         else       -> v
                     }
                 }
@@ -1151,7 +1202,7 @@ private fun AppCounterRow(
                     body
                 ) { ent ->
                     val newAttrs = ent.attributes.toMutableMap()
-                    newAttrs[row.id] = coercedValue
+                    newAttrs[row.id] = serviceValue
                     ent.copy(attributes = newAttrs)
                 }
             } else {
@@ -1162,11 +1213,11 @@ private fun AppCounterRow(
                     "set_temperature",
                     mapOf(
                         "entity_id" to entity.entity_id,
-                        row.id to coercedValue
+                        row.id to serviceValue
                     )
                 ) { ent ->
                     val newAttrs = ent.attributes.toMutableMap()
-                    newAttrs[row.id] = coercedValue
+                    newAttrs[row.id] = serviceValue
                     ent.copy(attributes = newAttrs)
                 }
             }
@@ -1181,11 +1232,11 @@ private fun AppCounterRow(
     ) {
         // Minus
         MotionButton(
-            text = "",
+            text = null,
             icon = decIconName,
             onClick = {
                 if (canDec) {
-                    setCounter(value - row.step)
+                    setCounter(value - step)
                 }
             },
             modifier = Modifier
@@ -1207,7 +1258,7 @@ private fun AppCounterRow(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = value.toString(),
+                text = formatCounterValue(value, step),
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontSize = 26.sp,
                     lineHeight = 28.sp,
@@ -1219,11 +1270,11 @@ private fun AppCounterRow(
 
         // Plus
         MotionButton(
-            text = "",
+            text = null,
             icon = incIconName,
             onClick = {
                 if (canInc) {
-                    setCounter(value + row.step)
+                    setCounter(value + step)
                 }
             },
             modifier = Modifier
@@ -1253,18 +1304,36 @@ private fun AppButtonsRow(
     val appState = LocalAppState.current
     val buttons = row.buttons.filter { evaluateSupported(it.supportedIf, entity) }
     if (buttons.isEmpty()) return
+    var pendingConfirmId by remember { mutableStateOf<String?>(null) }
+    var confirmArmedAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(pendingConfirmId) {
+        if (pendingConfirmId != null) {
+            confirmArmedAt = System.currentTimeMillis()
+            delay(CONFIRM_TIMEOUT_MS)
+            pendingConfirmId = null
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         buttons.forEach { btn ->
+            val isArmed = pendingConfirmId == btn.action
             // Icon-only when the spec provides an icon; MotionButton renders Material Symbol
             // names natively (animated weight/fill) so glyphs read at proper size.
             MotionButton(
-                text = if (btn.icon == null) btn.label else null,
-                icon = btn.icon,
+                text = if (isArmed) "Confirm" else if (btn.icon == null) btn.label else null,
+                icon = if (isArmed) "check" else btn.icon,
                 onClick = {
+                    val guarding = isArmed &&
+                        System.currentTimeMillis() - confirmArmedAt < CONFIRM_GUARD_MS
+                    if (guarding) return@MotionButton
+                    if (btn.confirm && !isArmed) {
+                        pendingConfirmId = btn.action
+                        return@MotionButton
+                    }
+                    pendingConfirmId = null
                     val domain = entity.entity_id.split(".")[0]
                     appState.callServiceOptimistically(
                         entity.entity_id,
@@ -1630,6 +1699,7 @@ internal fun evaluateSupported(logic: SupportedLogic?, entity: HAEntity): Boolea
     val attr = entity.attributes[logic.attribute]
     if (attr == null) {
         if (logic.attribute == "supported_features") return true
+        if (entity.state in setOf("unavailable", "unknown", "offline")) return true
         return false
     }
     
@@ -1659,24 +1729,49 @@ internal fun evaluateSupported(logic: SupportedLogic?, entity: HAEntity): Boolea
     return true
 }
 
-private fun climateCounterBound(entity: HAEntity, row: CounterRowSpec, isMin: Boolean): Int {
+private fun climateCounterBound(entity: HAEntity, row: CounterRowSpec, isMin: Boolean): Double {
     val attrName = when {
         row.id == "target_humidity" && isMin -> "min_humidity"
         row.id == "target_humidity" -> "max_humidity"
         isMin -> "min_temp"
         else -> "max_temp"
     }
-    return entity.attributes[attrName].asCounterInt()
-        ?: entity.attributes[if (isMin) "min" else "max"].asCounterInt()
-        ?: if (isMin) row.min else row.max
+    return entity.attributes[attrName].asCounterDouble()
+        ?: entity.attributes[if (isMin) "min" else "max"].asCounterDouble()
+        ?: if (isMin) row.min.toDouble() else row.max.toDouble()
 }
 
-private fun Any?.asCounterInt(): Int? =
+private fun climateCounterStep(entity: HAEntity, row: CounterRowSpec): Double =
+    (if (row.id == "temperature") entity.attributes["target_temp_step"].asCounterDouble() else null)
+        ?.takeIf { it > 0.0 }
+        ?: row.step.toDouble()
+
+private fun Any?.asCounterDouble(): Double? =
     when (this) {
-        is Number -> toInt()
-        is String -> toIntOrNull() ?: toDoubleOrNull()?.toInt()
+        is Number -> toDouble()
+        is String -> toDoubleOrNull()
         else -> null
     }
+
+private fun roundToCounterStep(value: Double, min: Double, max: Double, step: Double): Double {
+    val rounded = min + round((value - min) / step) * step
+    return BigDecimal.valueOf(rounded)
+        .setScale(counterDecimalPlaces(step), RoundingMode.HALF_UP)
+        .toDouble()
+        .coerceIn(min, max)
+}
+
+private fun formatCounterValue(value: Double, step: Double): String =
+    BigDecimal.valueOf(value)
+        .setScale(counterDecimalPlaces(step), RoundingMode.HALF_UP)
+        .stripTrailingZeros()
+        .toPlainString()
+
+private fun counterDecimalPlaces(step: Double): Int =
+    BigDecimal.valueOf(step).stripTrailingZeros().scale().coerceAtLeast(0)
+
+private fun Double.toCounterServiceNumber(): Any =
+    if (abs(this - roundToInt()) < 0.000001) roundToInt() else this
 
 data class AppWidgetColors(
     val isDark: Boolean,
@@ -1903,7 +1998,7 @@ private fun AppCustomFeatureRow(
     } else {
         val appState = LocalAppState.current
         val context = LocalContext.current
-        val themeRepository = remember(context) { ThemeRepository(context) }
+        val themeRepository = remember(context) { MotionThemeRepository(context) }
         val motionLevel by themeRepository.motionLevel.collectAsState(initial = MotionLevel.MEDIUM)
 
         MotionButton(

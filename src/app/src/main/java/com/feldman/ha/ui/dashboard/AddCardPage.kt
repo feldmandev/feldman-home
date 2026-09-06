@@ -22,8 +22,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.feldman.motion.AppTheme
+import com.feldman.motion.MotionTheme
 import com.feldman.motion.rememberSymbolPainter
+import com.feldman.ha.ui.navigation.LocalMotionDestinationPage
 
 /**
  * Full-screen "add" page used by the dashboard's Add Card / Add Camera / Add Button flows.
@@ -46,18 +47,31 @@ fun FullScreenAddPage(
             onDismissRequest = onClose,
             properties = DialogProperties(
                 usePlatformDefaultWidth = false,
-                dismissOnBackPress = true,
+                dismissOnBackPress = false,
                 decorFitsSystemWindows = false
             )
         ) {
-            AppTheme {
-                AddPageBody(title = title, onClose = onClose, actions = actions, content = content)
+            MotionTheme {
+                LocalMotionDestinationPage(
+                    routeId = "add-page:$title",
+                    label = title,
+                    onBack = onClose,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    AddPageBody(title = title, onClose = onClose, actions = actions, content = content)
+                }
             }
         }
     } else {
-        androidx.activity.compose.BackHandler(onBack = onClose)
         Box(Modifier.fillMaxSize()) {
-            AddPageBody(title = title, onClose = onClose, actions = actions, content = content)
+            LocalMotionDestinationPage(
+                routeId = "add-page:$title",
+                label = title,
+                onBack = onClose,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                AddPageBody(title = title, onClose = onClose, actions = actions, content = content)
+            }
         }
     }
 }

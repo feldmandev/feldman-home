@@ -76,10 +76,18 @@ internal enum class SettingsCategoryColor(
 /**
  * The back arrow every settings sub-page shares. Written once here so a new sub-page cannot
  * accidentally drift from the rest.
+ *
+ * [chromeColor] fills the bar with the category's own container colour — the same colour its icon
+ * chip carries in the settings hub — so the page you land on is recognisable from the bar alone
+ * before you read the title. The hub itself has no category, and keeps the neutral surface.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SettingsTopBar(title: String, onBack: () -> Unit) {
+internal fun SettingsTopBar(
+    title: String,
+    onBack: () -> Unit,
+    chromeColor: Color = colorScheme.surfaceContainer
+) {
     CenterAlignedTopAppBar(
         title = { Text(title, fontWeight = FontWeight.Bold) },
         navigationIcon = {
@@ -93,7 +101,7 @@ internal fun SettingsTopBar(title: String, onBack: () -> Unit) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
             }
         },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = colorScheme.surfaceContainer)
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = chromeColor)
     )
 }
 

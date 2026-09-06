@@ -1,40 +1,42 @@
 [versions]
 activityCompose = "1.13.0"
-agp = "9.3.1"
-composeBom = "2026.06.01"
+agp = "9.3.2"
+composeBom = "2026.08.00"
 converterGson = "3.0.0"
 datastorePreferences = "1.2.1"
-foundation = "1.11.4"
-glanceAppwidget = "1.2.0-rc01"
+foundation = "1.12.0"
+glanceAppwidget = "1.2.0"
 kotlin = "2.4.10"
 ksp = "2.3.9"
 coreKtx = "1.19.0"
 junit = "4.13.2"
 junitVersion = "1.3.0"
 espressoCore = "3.7.0"
-appcompat = "1.7.1"
+appcompat = "1.8.0"
 kotlinxCoroutinesAndroid = "1.11.0"
 lifecycleRuntimeCompose = "2.11.0"
 material = "1.14.0"
 constraintlayout = "2.2.2"
 lifecycleLivedataKtx = "2.11.0"
 lifecycleViewmodelKtx = "2.11.0"
-material3 = "1.5.0-alpha25"
-media3 = "1.10.1"
+material3 = "1.5.0-alpha27"
+media3 = "1.11.0"
 moshiKotlin = "1.15.2"
-navigationFragmentKtx = "2.9.8"
-navigationUiKtx = "2.9.8"
+navigationFragmentKtx = "2.10.0"
+navigationUiKtx = "2.10.0"
 okhttp = "5.4.0"
 retrofit = "3.0.0"
 snakeyaml = "2.6"
-ui = "1.11.4"
+ui = "1.12.0"
 lifecycleProcess = "2.11.0"
 coil = "2.7.0"
 kotlinxSerializationJson = "1.11.0"
-navigation3Runtime = "1.1.5"
-adaptiveNavigation3 = "1.3.0-rc01"
-materialKolor = "5.0.0"
-motionbutton = "1.10.19"
+navigation3Runtime = "1.1.7"
+adaptiveNavigation3 = "1.3.0"
+materialKolor = "5.0.1"
+motion = "beta12-local"
+clockAlarmUi = "1.0.0-local"
+graphicsShapes = "1.1.0"
 workRuntimeKtx = "2.11.2"
 biometric = "1.4.0-alpha07"
 
@@ -85,7 +87,9 @@ androidx-compose-adaptive-navigation3 = { group = "androidx.compose.material3.ad
 kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
 material-kolor = { module = "com.materialkolor:material-kolor", version.ref = "materialKolor" }
-motionbutton = { module = "io.github.ofercraft:motionbutton", version.ref = "motionbutton" }
+motion = { module = "io.github.feldmandev:motion", version.ref = "motion" }
+clock-alarm-ui = { module = "com.feldman.clock:alarm-ui", version.ref = "clockAlarmUi" }
+androidx-graphics-shapes = { module = "androidx.graphics:graphics-shapes", version.ref = "graphicsShapes" }
 androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "workRuntimeKtx" }
 snakeyaml = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml" }
 

@@ -1,22 +1,24 @@
 package com.feldman.ha.ui.navigation
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
-import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
-import com.feldman.motion.navigation.Dest
-import com.feldman.motion.navigation.DestBackStack
-import com.feldman.motion.navigation.MotionNavigationPage
-import com.feldman.motion.navigation.MotionNavigationState
-import com.feldman.motion.navigation.Navigator
-import com.feldman.motion.navigation.paneMetadata
+import com.feldman.motion.MotionDest as Dest
+import com.feldman.motion.MotionDestBackStack as DestBackStack
+import com.feldman.motion.MotionBottomSheetSceneStrategy
+import com.feldman.motion.MotionNavigationPage
+import com.feldman.motion.MotionNavigationState
+import com.feldman.motion.MotionNavHost
+import com.feldman.motion.MotionNavigator as Navigator
+import com.feldman.motion.MotionPaneType
+import com.feldman.motion.motionPaneMetadata as paneMetadata
 import kotlin.reflect.KClass
 
-@OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
 fun AppNavHost(
     backStack: DestBackStack,
@@ -27,17 +29,38 @@ fun AppNavHost(
     // The adaptive strategy requires an Activity or WindowContext.
     adaptive: Boolean = true
 ) {
-    val sceneStrategies = if (adaptive) {
-        listOf(rememberListDetailSceneStrategy<Dest>())
-    } else {
-        emptyList()
+    if (adaptive) {
+        val colors = MaterialTheme.colorScheme
+        val dashboardBackground = remember(colors, dashboardBackgroundColor) {
+            NavEntryDecorator<Dest>(onPop = {}) { entry ->
+                if (entry.contentKey is AppDest.Dashboard) {
+                    MaterialTheme(colorScheme = colors.copy(background = dashboardBackgroundColor)) {
+                        entry.Content()
+                    }
+                } else {
+                    entry.Content()
+                }
+            }
+        }
+        // The Motion host shares sheet state with the page blur and tap-origin effects.
+        MotionNavHost(
+            backStack = backStack,
+            destinations = destinations,
+            navigationState = navigationState,
+            modifier = modifier,
+            additionalEntryDecorators = listOf(dashboardBackground)
+        )
+        return
     }
+
+    // DreamService has no Activity/WindowContext for MotionNavHost's adaptive strategy.
+    val bottomSheetStrategy = remember { MotionBottomSheetSceneStrategy<Dest>() }
 
     NavDisplay(
         backStack = backStack.backStack,
         modifier = modifier,
         onBack = { backStack.pop() },
-        sceneStrategies = sceneStrategies,
+        sceneStrategies = listOf(bottomSheetStrategy),
         transitionSpec = navigationState.transitionSpec(),
         popTransitionSpec = navigationState.popTransitionSpec(),
         predictivePopTransitionSpec = navigationState.predictivePopTransitionSpec(),
@@ -51,27 +74,34 @@ fun AppNavHost(
                     clazzContentKey = { it },
                     metadata = destInstance.paneMetadata()
                 ) { dest ->
-                    MotionNavigationPage(
-                        state = navigationState,
-                        destination = dest,
-                        backgroundColor = if (dest is AppDest.Dashboard) {
-                            dashboardBackgroundColor
-                        } else {
-                            MaterialTheme.colorScheme.background
+                    val navigator = object : Navigator {
+                        override fun invoke(dest: Dest, resetStack: Boolean) {
+                            if (resetStack) {
+                                backStack.resetTo(dest)
+                            } else {
+                                backStack.navigate(dest)
+                            }
                         }
-                    ) {
+                    }
+                    val content = @Composable {
                         dest.Content(
-                            onNavigate = object : Navigator {
-                                override fun invoke(dest: Dest, resetStack: Boolean) {
-                                    if (resetStack) {
-                                        backStack.resetTo(dest)
-                                    } else {
-                                        backStack.navigate(dest)
-                                    }
-                                }
-                            },
+                            onNavigate = navigator,
                             onBack = { backStack.pop() },
                             onFabAction = {}
+                        )
+                    }
+                    if (dest.pane == MotionPaneType.BOTTOM_SHEET) {
+                        content()
+                    } else {
+                        MotionNavigationPage(
+                            state = navigationState,
+                            destination = dest,
+                            backgroundColor = if (dest is AppDest.Dashboard) {
+                                dashboardBackgroundColor
+                            } else {
+                                MaterialTheme.colorScheme.background
+                            },
+                            content = content
                         )
                     }
                 }

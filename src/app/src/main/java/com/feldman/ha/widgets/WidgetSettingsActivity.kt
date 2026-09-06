@@ -23,7 +23,7 @@ import com.feldman.ha.widgets.generated.LightConfigureActivity
 import com.feldman.ha.widgets.generated.LightWidgetReceiver
 import com.feldman.ha.widgets.generated.LockConfigureActivity
 import com.feldman.ha.widgets.generated.LockWidgetReceiver
-import com.feldman.motion.AppTheme
+import com.feldman.motion.MotionTheme
 import com.feldman.motion.SettingsScaffold
 import com.feldman.motion.rememberSymbolPainter
 import kotlinx.coroutines.launch
@@ -39,7 +39,7 @@ class WidgetSettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            AppTheme {
+            MotionTheme {
                 SettingsScaffold(title = "Widget Settings") {
                     val entries = loadEntries()
                     val prefs = remember { getSharedPreferences("ha_prefs", Context.MODE_PRIVATE) }

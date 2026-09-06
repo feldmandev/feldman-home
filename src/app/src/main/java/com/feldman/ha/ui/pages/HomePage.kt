@@ -69,7 +69,7 @@ import com.feldman.ha.ui.camera.FACTORY_CAMERA_SOURCE_KEY
 import com.feldman.ha.ui.camera.factoryConfigForCameraCard
 import com.feldman.ha.ui.camera.loadCameraCards
 import com.feldman.ha.widgets.CameraSnapshotWorker
-import com.feldman.motion.navigation.Navigator
+import com.feldman.motion.MotionNavigator as Navigator
 import androidx.compose.ui.unit.sp
 import com.feldman.motion.MotionButton
 import com.feldman.motion.MotionButtonState
@@ -81,14 +81,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.core.content.edit
 import com.feldman.ha.ui.cards.CARD_CORNER_RADIUS
-import com.feldman.ha.ui.cards.CLOCK_SHOW_DATE_KEY
-import com.feldman.ha.ui.cards.CLOCK_SHOW_SECONDS_KEY
+import com.feldman.ha.ui.cards.defaultClockFaceConfig
 import com.feldman.ha.ui.cards.GenericCard
 import com.feldman.ha.ui.cards.CardPresets
-import com.feldman.ha.ui.cards.ExpressiveCanvasSetting
+import com.feldman.motion.rememberExpressiveDesign
+import com.feldman.motion.motionBottomSheetAnchor
 import com.feldman.ha.ui.cards.FactoryCard
-import com.feldman.ha.ui.cards.FactoryEntityStateSheet
 import com.feldman.ha.ui.cards.LocalCardSurfaceOverride
+import com.feldman.ha.ui.cards.ClockAlarmBridgeController
+import com.feldman.ha.ui.cards.LocalPhoneAlarmActions
+import com.feldman.ha.ui.cards.PhoneAlarmActions
 import com.feldman.ha.ui.cards.evaluateCondition
 import com.feldman.ha.ui.cards.evaluateSupported
 import com.feldman.ha.ui.cards.formatEntityState
@@ -149,11 +151,12 @@ class DashboardEntitySheetState internal constructor(private val scope: Coroutin
         }
     }
 
-    fun dismiss() {
+    fun dismiss(onFinished: () -> Unit = {}) {
         scope.launch {
             launch { backgroundReveal.animateTo(0f, sheetCloseSpec) }
             slide.animateTo(0f, sheetCloseSpec)
             entityId = null
+            onFinished()
         }
     }
 }
@@ -299,6 +302,8 @@ fun HomePage(
     configEntityId: String?,
     onConfigEntityIdChange: (String?) -> Unit,
     onShowSettings: () -> Unit,
+    dashboardFullscreen: Boolean = false,
+    onDashboardFullscreenChange: (Boolean) -> Unit = {},
     isCameraOpen: Boolean,
     loadFailed: Boolean,
     refreshCountdown: Int = 30,
@@ -325,6 +330,7 @@ fun HomePage(
     onBackgroundTap: (() -> Unit)? = null,
     externalSheetEntityId: String? = null,
     externalSheetRequestId: Int = 0,
+    onExternalSheetOpened: () -> Unit = {},
     dashboardEditActionRequest: DashboardEditActionRequest? = null,
     onDashboardEditActionHandled: (Int) -> Unit = {},
 ) {
@@ -333,18 +339,34 @@ fun HomePage(
 
     // The activity supplies this state so the sheet can render above both its navigation
     // rail and dashboard. Other hosts retain the local presentation.
-    val localEntityStateSheetState = rememberDashboardEntitySheetState()
-    val sheetState = entityStateSheetState ?: localEntityStateSheetState
     val externalSheetEntityAvailable = externalSheetEntityId?.let { entityId ->
         all.any { it.entity_id == entityId }
     } == true
     LaunchedEffect(externalSheetRequestId, externalSheetEntityAvailable) {
         if (externalSheetEntityAvailable) {
-            sheetState.open(externalSheetEntityId, null, Offset.Zero) { refreshTrigger++ }
+            onNavigate(AppDest.EntitySheet(externalSheetEntityId!!))
+            onExternalSheetOpened()
         }
     }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val clockAlarmController = remember(context) { ClockAlarmBridgeController(context) }
+    val phoneAlarmActions = remember(onNavigate, scope, clockAlarmController) {
+        PhoneAlarmActions(
+            showAlarms = { onNavigate(AppDest.PhoneAlarms()) },
+            editNextAlarm = { onNavigate(AppDest.PhoneAlarms(editNextOnOpen = true)) },
+            disableNextAlarm = {
+                scope.launch {
+                    runCatching {
+                        clockAlarmController.load().firstOrNull { it.enabled }?.let {
+                            clockAlarmController.setEnabled(it.id, false)
+                        }
+                    }
+                }
+            }
+        )
+    }
     val isPreview = LocalInspectionMode.current
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
@@ -382,6 +404,12 @@ fun HomePage(
     // ClockCard; only the id list is kept here, options live in the shared configs map.
     val clockCardIds = remember {
         mutableStateListOf<String>().apply { addAll(loadClockCardIds(cardsPref)) }
+    }
+    val phoneAlarmCardIds = remember {
+        mutableStateListOf<String>().apply { addAll(loadPhoneAlarmCardIds(cardsPref)) }
+    }
+    val phoneBatteryCardIds = remember {
+        mutableStateListOf<String>().apply { addAll(loadPhoneBatteryCardIds(cardsPref)) }
     }
     // Duplicate entity cards: extra instances of an entity that is already on the dashboard.
     // Each is an "entity_id#<uuid>" instance id whose config/name/page are independent of the
@@ -460,6 +488,36 @@ fun HomePage(
         return id
     }
 
+    fun addPhoneAlarmCard(): String {
+        val id = "phone_alarm.card_${java.util.UUID.randomUUID().toString().replace("-", "")}"
+        configs[id] = mapOf(
+            "card_span_x" to 2,
+            "card_span_y" to 4,
+            "card_height_default" to false
+        )
+        saveConfigs()
+        phoneAlarmCardIds.add(id)
+        savePhoneAlarmCardIds(cardsPref, phoneAlarmCardIds)
+        cardPageMap[id] = activePageId
+        persistCardPages()
+        return id
+    }
+
+    fun addPhoneBatteryCard(): String {
+        val id = "phone_battery.card_${java.util.UUID.randomUUID().toString().replace("-", "")}"
+        configs[id] = mapOf(
+            "card_span_x" to 2,
+            "card_span_y" to 2,
+            "card_height_default" to false
+        )
+        saveConfigs()
+        phoneBatteryCardIds.add(id)
+        savePhoneBatteryCardIds(cardsPref, phoneBatteryCardIds)
+        cardPageMap[id] = activePageId
+        persistCardPages()
+        return id
+    }
+
     // A duplicate card for an entity that is already on the dashboard. Starts from the
     // original card's config (also guarantees a configs entry, which keeps the target
     // entity in the WebSocket subscription).
@@ -489,6 +547,20 @@ fun HomePage(
             srcId.startsWith("clock.") -> {
                 val id = addClockCard(preset.config)
                 names[id] = preset.name
+                saveNames()
+            }
+            srcId.startsWith("phone_alarm.") -> {
+                val id = addPhoneAlarmCard()
+                configs[id] = preset.config
+                names[id] = preset.name
+                saveConfigs()
+                saveNames()
+            }
+            srcId.startsWith("phone_battery.") -> {
+                val id = addPhoneBatteryCard()
+                configs[id] = preset.config
+                names[id] = preset.name
+                saveConfigs()
                 saveNames()
             }
             srcId.startsWith("camera.card_") -> {
@@ -567,7 +639,7 @@ fun HomePage(
             }
         }
     }
-    val saveCardPositions: (Map<Any, GridPos>) -> Unit = { layout ->
+    val saveCardPositions: (Map<*, GridPos>) -> Unit = { layout ->
         cardPositions.clear()
         layout.forEach { (k, p) -> cardPositions[k.toString()] = p }
         val obj = org.json.JSONObject()
@@ -576,6 +648,7 @@ fun HomePage(
     }
     val dashCards: List<DashCard> = remember(
         activeSelected.toList(), buttonCardIds.toList(), cameraCardIds.toList(), clockCardIds.toList(),
+        phoneAlarmCardIds.toList(), phoneBatteryCardIds.toList(),
         entityInstanceIds.toList(), all, configs.toMap(), names.toMap()
     ) {
         buildList {
@@ -588,6 +661,8 @@ fun HomePage(
             buttonCardIds.forEach { add(DashCard.Entity(syntheticButtonEntity(it, configs[it]))) }
             cameraCardIds.forEach { add(DashCard.Entity(syntheticCameraEntity(it, configs[it], names[it]))) }
             clockCardIds.forEach { add(DashCard.Entity(syntheticClockEntity(it, names[it]))) }
+            phoneAlarmCardIds.forEach { add(DashCard.Entity(syntheticPhoneAlarmEntity(it, names[it]))) }
+            phoneBatteryCardIds.forEach { add(DashCard.Entity(syntheticPhoneBatteryEntity(it, names[it]))) }
         }
     }
 
@@ -598,7 +673,8 @@ fun HomePage(
     CompositionLocalProvider(
         LocalDashboardColumns provides gridColumns,
         LocalDashboardRowHeight provides cardRowHeight,
-        LocalIsLandscape provides isLandscape
+        LocalIsLandscape provides isLandscape,
+        LocalPhoneAlarmActions provides phoneAlarmActions
     ) {
     // Shared by the top bar and the floating edit toolbar (shown when the top bar is hidden).
     fun removeCardByKey(key: String) {
@@ -632,6 +708,20 @@ fun HomePage(
                     names.remove(entityId)
                     saveConfigs()
                     saveNames()
+                } else if (entityId in phoneAlarmCardIds) {
+                    phoneAlarmCardIds.remove(entityId)
+                    savePhoneAlarmCardIds(cardsPref, phoneAlarmCardIds)
+                    configs.remove(entityId)
+                    names.remove(entityId)
+                    saveConfigs()
+                    saveNames()
+                } else if (entityId in phoneBatteryCardIds) {
+                    phoneBatteryCardIds.remove(entityId)
+                    savePhoneBatteryCardIds(cardsPref, phoneBatteryCardIds)
+                    configs.remove(entityId)
+                    names.remove(entityId)
+                    saveConfigs()
+                    saveNames()
                 } else {
                     val entity = all.find { it.entity_id == entityId }
                     if (entity != null) {
@@ -643,6 +733,45 @@ fun HomePage(
         cardPageMap.remove(key.removePrefix("ent:"))
         persistCardPages()
         onActiveCardKeyChange(null)
+    }
+
+    fun repickEntityCard(oldInstanceId: String, replacement: HAEntity) {
+        if (entityIdOfInstance(oldInstanceId) == replacement.entity_id) return
+
+        val newInstanceId = "${replacement.entity_id}#${java.util.UUID.randomUUID().toString().take(8)}"
+        configs[newInstanceId] = configs.remove(oldInstanceId) ?: emptyMap()
+        names.remove(oldInstanceId)?.let { names[newInstanceId] = it }
+
+        if (oldInstanceId in entityInstanceIds) {
+            entityInstanceIds.remove(oldInstanceId)
+        } else {
+            all.firstOrNull { it.entity_id == entityIdOfInstance(oldInstanceId) }?.let(onRemoveEntity)
+        }
+        entityInstanceIds.add(newInstanceId)
+        saveEntityInstanceIds(cardsPref, entityInstanceIds)
+        saveConfigs()
+        saveNames()
+
+        val oldCardKey = "ent:$oldInstanceId"
+        val newCardKey = "ent:$newInstanceId"
+        cardPositions.remove(oldCardKey)?.let { cardPositions[newCardKey] = it }
+        saveCardPositions(cardPositions)
+        val otherLayoutKey = if (isLandscape) "dashboard_grid_v1" else "dashboard_grid_land_v1"
+        cardsPref.getString(otherLayoutKey, null)?.let { json ->
+            runCatching {
+                val positions = org.json.JSONObject(json)
+                if (positions.has(oldCardKey)) {
+                    positions.put(newCardKey, positions.get(oldCardKey))
+                    positions.remove(oldCardKey)
+                    cardsPref.edit().putString(otherLayoutKey, positions.toString()).apply()
+                }
+            }
+        }
+
+        cardPageMap[newInstanceId] = cardPageMap.remove(oldInstanceId) ?: activePageId
+        persistCardPages()
+        onActiveCardKeyChange(null)
+        onConfigEntityIdChange(newInstanceId)
     }
 
     LaunchedEffect(dashboardEditActionRequest) {
@@ -660,7 +789,7 @@ fun HomePage(
         onDashboardEditActionHandled(request.id)
     }
 
-    val isExpressiveCanvas = ExpressiveCanvasSetting.isEnabled(LocalContext.current)
+    val isExpressiveCanvas = rememberExpressiveDesign()
     val primaryContainerColor = MaterialTheme.colorScheme.primaryContainer
     val tertiaryContainerColor = MaterialTheme.colorScheme.tertiaryContainer
     val primaryWash = primaryContainerColor.copy(alpha = 0.4f)
@@ -702,37 +831,77 @@ fun HomePage(
             else WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
         topBar = {
             if (!showTopBar) return@Scaffold
-            Column(
-                modifier = topBarBackgroundModifier
-            ) {
-                HomeAssistantTopBar(
-                    onShowCameras = {}, // Handled by bottom bar in MainActivity
-                    onShowSettings = onShowSettings,
-                    isCameraOpen = isCameraOpen,
-                    edit = edit,
-                    editProgress = editRevealProgress,
-                    containerColor = Color.Transparent
-                )
-                if (showPageTabs && (pages.size > 1 || edit)) {
+            if (!dashboardFullscreen) {
+                Column(modifier = topBarBackgroundModifier) {
+                    HomeAssistantTopBar(
+                        onShowCameras = {}, // Handled by bottom bar in MainActivity
+                        onShowSettings = onShowSettings,
+                        isCameraOpen = isCameraOpen,
+                        onEnterFullscreen = { onDashboardFullscreenChange(true) },
+                        edit = edit,
+                        editProgress = editRevealProgress,
+                        containerColor = Color.Transparent
+                    )
+                    if (showPageTabs && (pages.size > 1 || edit)) {
+                        PageTabBar(
+                            pages = pages,
+                            activePageId = activePageId,
+                            edit = edit,
+                            editProgress = editRevealProgress,
+                            onSelect = { setActivePage(it) },
+                            onAddPage = { addPage() },
+                            onEditPage = { pageEditTarget = it }
+                        )
+                    }
+                }
+            } else if (showPageTabs && pages.size > 1) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                        )
+                ) {
                     PageTabBar(
                         pages = pages,
                         activePageId = activePageId,
-                        edit = edit,
-                        editProgress = editRevealProgress,
+                        edit = false,
+                        editProgress = 0f,
                         onSelect = { setActivePage(it) },
-                        onAddPage = { addPage() },
-                        onEditPage = { pageEditTarget = it }
+                        onAddPage = {},
+                        onEditPage = {}
                     )
                 }
             }
-        }
+        },
+        floatingActionButton = {
+            if (dashboardFullscreen && showTopBar) {
+                FloatingActionButton(
+                    onClick = { onDashboardFullscreenChange(false) },
+                    modifier = Modifier.padding(end = 8.dp, bottom = 8.dp),
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter(
+                            "fullscreen_exit",
+                            grad = 100f,
+                            opsz = 28f,
+                            wght = 700
+                        ),
+                        contentDescription = "Exit fullscreen"
+                    )
+                }
+            }
+        },
+        floatingActionButtonPosition = FabPosition.End
     ) { innerPadding ->
         Surface(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
                 .then(
-                    if (showExpressiveSurface) {
+                    if (showExpressiveSurface && !dashboardFullscreen) {
                         if (isExpressiveCanvas) {
                             Modifier
                                 .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 0.dp)
@@ -812,18 +981,12 @@ fun HomePage(
                 // on a node which was placed already"). Packing cards by width span into Rows with
                 // weights gives the same multi-width grid without any lazy-layout placement.
                 val scrollState = rememberScrollState()
-                val backgroundBlur = if (entityStateSheetState == null) {
-                    (sheetState.backgroundReveal.value.coerceIn(0f, 1f) * SHEET_BACKGROUND_BLUR).dp
-                } else {
-                    0.dp
-                }
                 // Only this page's cards are shown; legacy cards default to the first page.
                 val visibleCards = dashCards.filter { pageOf(it.instanceId) == activePageId }
 
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .blur(backgroundBlur)
                         .then(
                             if (onBackgroundTap != null && !edit) {
                                 // Parent-level tap detection: taps consumed by cards never get
@@ -844,7 +1007,8 @@ fun HomePage(
                             start = 12.dp,
                             top = 12.dp,
                             end = 12.dp,
-                            bottom = 12.dp + PAGE_BOTTOM_SPACING + scaffoldPadding.calculateBottomPadding()
+                            bottom = 12.dp + PAGE_BOTTOM_SPACING + scaffoldPadding.calculateBottomPadding() +
+                                if (dashboardFullscreen && showTopBar) 72.dp else 0.dp
                         ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -911,10 +1075,8 @@ fun HomePage(
                                         measuredCardMinSpans[card.key] = span
                                     }
                                 },
-                                onOpenSheet = { coords, local ->
-                                    sheetState.open(card.entity.entity_id, coords, local) {
-                                        refreshTrigger++
-                                    }
+                                onOpenSheet = { _, _ ->
+                                    onNavigate(AppDest.EntitySheet(card.entity.entity_id))
                                 }
                             )
                         }
@@ -925,32 +1087,6 @@ fun HomePage(
             }
         }
     }
-
-        // State sheet overlay — full-screen, drawn above the scrolling grid. Resolve the
-        // live entity by id so optimistic updates (e.g. climate temperature) reflect here.
-        if (entityStateSheetState == null) sheetState.entityId?.let { id ->
-            val sheetEntity = all.firstOrNull { it.entity_id == id }
-            val sheetSpec = sheetEntity?.let { factorySpecForEntity(it, configs[it.entity_id]) }
-            if (sheetEntity != null && sheetSpec != null) {
-                FactoryEntityStateSheet(
-                    entity = sheetEntity,
-                    spec = sheetSpec,
-                    api = api,
-                    names = names,
-                    configs = configs,
-                    allEntities = all,
-                    originCoords = sheetState.originCoords,
-                    originLocal = sheetState.originLocal,
-                    slideProgress = sheetState.slide.value,
-                    scrimProgress = sheetState.backgroundReveal.value,
-                    onUpdated = sheetState.onUpdated,
-                    onDismiss = sheetState::dismiss
-                )
-            } else {
-                // Entity was removed/became unavailable while open — close the sheet.
-                LaunchedEffect(id) { sheetState.dismiss() }
-            }
-        }
 
         // Rename/delete a page (long-press a tab in edit mode).
         pageEditTarget?.let { target ->
@@ -1219,6 +1355,14 @@ fun HomePage(
                                                 showPicker = false
                                                 val id = addClockCard(newClockCardConfig())
                                                 onConfigEntityIdChange(id)
+                                            }
+                                            "phone_alarm" -> {
+                                                showPicker = false
+                                                addPhoneAlarmCard()
+                                            }
+                                            "phone_battery" -> {
+                                                showPicker = false
+                                                addPhoneBatteryCard()
                                             }
                                             else -> { entityFilter = card.domain; searchQuery = ""; addMode = "entity" }
                                         }
@@ -1575,6 +1719,8 @@ fun HomePage(
                 ?: configEntityId.takeIf { it in buttonCardIds }?.let { syntheticButtonEntity(it, configs[it]) }
                 ?: configEntityId.takeIf { it in cameraCardIds }?.let { syntheticCameraEntity(it, configs[it], names[it]) }
                 ?: configEntityId.takeIf { it in clockCardIds }?.let { syntheticClockEntity(it, names[it]) }
+                ?: configEntityId.takeIf { it in phoneAlarmCardIds }?.let { syntheticPhoneAlarmEntity(it, names[it]) }
+                ?: configEntityId.takeIf { it in phoneBatteryCardIds }?.let { syntheticPhoneBatteryEntity(it, names[it]) }
             if (entity != null) {
                 val spec = factorySpecForEntity(entity, configs[entity.entity_id])
                 if (spec != null) {
@@ -1590,6 +1736,18 @@ fun HomePage(
                         onDismiss = { onConfigEntityIdChange(null) },
                         allEntities = all,
                         onNavigate = onNavigate,
+                        onRepickEntity = if (
+                            entity.entity_id !in buttonCardIds &&
+                            entity.entity_id !in cameraCardIds &&
+                            entity.entity_id !in clockCardIds &&
+                            entity.entity_id !in phoneAlarmCardIds &&
+                            entity.entity_id !in phoneBatteryCardIds &&
+                            all.any { it.entity_id == entityIdOfInstance(entity.entity_id) }
+                        ) {
+                            { replacement -> repickEntityCard(entity.entity_id, replacement) }
+                        } else {
+                            null
+                        },
                         useDialog = !inlineCardSettings
                     )
                 }
@@ -1608,15 +1766,16 @@ private val SUPPORTED_CARD_DOMAINS = listOf("light", "climate", "fan", "alarm_co
 private val ADDABLE_ENTITY_DOMAINS: Set<String> =
     (SUPPORTED_CARD_DOMAINS + BUTTON_ACTIONABLE_DOMAINS).toSet()
 
-private fun cardTypeLabel(domain: String): String = when (domain) {
+internal fun cardTypeLabel(domain: String): String = when (domain) {
     "light" -> "Light"; "climate" -> "Climate"; "fan" -> "Fan"
     "alarm_control_panel" -> "Alarm"; "lock" -> "Lock"
+    "phone_battery" -> "Phone battery"
     "input_boolean" -> "Input boolean"; "input_button" -> "Input button"
     "media_player" -> "Media player"; "water_heater" -> "Water heater"
     else -> domain.replace("_", " ").replaceFirstChar { it.uppercase() }
 }
 
-private fun cardTypeIcon(domain: String): String = when (domain) {
+internal fun cardTypeIcon(domain: String): String = when (domain) {
     "light" -> "lightbulb"; "climate" -> "thermostat"; "fan" -> "mode_fan"
     "alarm_control_panel" -> "shield"; "lock" -> "lock"
     "switch" -> "toggle_on"; "input_boolean" -> "toggle_on"
@@ -1627,10 +1786,11 @@ private fun cardTypeIcon(domain: String): String = when (domain) {
     "humidifier" -> "humidity_percentage"; "remote" -> "settings_remote"
     "group" -> "group_work"; "vacuum" -> "cleaning_services"
     "valve" -> "water_drop"; "water_heater" -> "water_heater"
+    "phone_battery" -> "battery_charging_full"
     else -> "device_hub"
 }
 
-private fun cardTypeColor(domain: String): Long = when (domain) {
+internal fun cardTypeColor(domain: String): Long = when (domain) {
     "light" -> 0xFFE9C400L; "climate" -> 0xFF00ACC1L; "fan" -> 0xFF4CAF50L
     "alarm_control_panel" -> 0xFFFF5722L; "lock" -> 0xFF9C27B0L
     "cover" -> 0xFF8D6E63L
@@ -1638,6 +1798,7 @@ private fun cardTypeColor(domain: String): Long = when (domain) {
     "automation", "script" -> 0xFF7E57C2L
     "button", "input_button" -> 0xFFEC407AL
     "scene", "media_player" -> 0xFF5C6BC0L
+    "phone_battery" -> 0xFF66BB6AL
     else -> 0xFF42A5F5L
 }
 
@@ -1654,6 +1815,8 @@ private val ADD_CARD_TYPES = listOf(
     AddCardType("camera", "Camera", "HA or Frigate live view", "videocam", 0xFF26A69AL, null),
     AddCardType("button", "Button", "Run a service on tap", "smart_button", 0xFF7E57C2L, null),
     AddCardType("clock", "Clock", "Time & date", "schedule", 0xFF5C6BC0L, null),
+    AddCardType("phone_alarm", "Phone alarm", "View and manage this phone's alarms", "alarm", 0xFFFF7043L, null),
+    AddCardType("phone_battery", "Phone battery", "Battery level and charging state", "battery_charging_full", 0xFF66BB6AL, null),
     AddCardType("climate", "Climate", "Thermostat / AC", "thermostat", 0xFF00ACC1L, "climate"),
     AddCardType("light", "Light", "Lights & brightness", "lightbulb", 0xFFE9C400L, "light"),
     AddCardType("switch", "Switch", "Switches & plugs", "power_settings_new", 0xFF26A69AL, "switch"),
@@ -1714,19 +1877,19 @@ private fun PageTabBar(
     activePageId: String,
     edit: Boolean,
     editProgress: Float,
+    endPadding: Dp = 16.dp,
     onSelect: (String) -> Unit,
     onAddPage: () -> Unit,
     onEditPage: (DashPage) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val context = LocalContext.current
-    val isExpressive = ExpressiveCanvasSetting.isEnabled(context)
+    val isExpressive = rememberExpressiveDesign()
     val modeProgress = editProgress.coerceIn(0f, 1f)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 12.dp),
+            .padding(start = 16.dp, end = endPadding, top = 2.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1893,6 +2056,7 @@ private fun DashboardCard(
     var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val cardModifier = Modifier
         .clip(RoundedCornerShape(CARD_CORNER_RADIUS))
+        .then(if (opensSheet) Modifier.motionBottomSheetAnchor() else Modifier)
         .onGloballyPositioned { cardCoords = it }
         .then(
             when {
@@ -2158,6 +2322,36 @@ private fun syntheticClockEntity(id: String, name: String?): HAEntity = HAEntity
     attributes = mapOf("friendly_name" to (name?.takeIf { it.isNotBlank() } ?: "Clock"))
 )
 
+private const val PHONE_ALARM_IDS_KEY = "phone_alarm_card_ids_v1"
+
+private fun loadPhoneAlarmCardIds(prefs: SharedPreferences): List<String> =
+    prefs.getString(PHONE_ALARM_IDS_KEY, "")?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
+
+private fun savePhoneAlarmCardIds(prefs: SharedPreferences, ids: List<String>) {
+    prefs.edit().putString(PHONE_ALARM_IDS_KEY, ids.joinToString(",")).apply()
+}
+
+private fun syntheticPhoneAlarmEntity(id: String, name: String?): HAEntity = HAEntity(
+    entity_id = id,
+    state = "idle",
+    attributes = mapOf("friendly_name" to (name?.takeIf { it.isNotBlank() } ?: "Phone alarm"))
+)
+
+private const val PHONE_BATTERY_IDS_KEY = "phone_battery_card_ids_v1"
+
+private fun loadPhoneBatteryCardIds(prefs: SharedPreferences): List<String> =
+    prefs.getString(PHONE_BATTERY_IDS_KEY, "")?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
+
+private fun savePhoneBatteryCardIds(prefs: SharedPreferences, ids: List<String>) {
+    prefs.edit().putString(PHONE_BATTERY_IDS_KEY, ids.joinToString(",")).apply()
+}
+
+private fun syntheticPhoneBatteryEntity(id: String, name: String?): HAEntity = HAEntity(
+    entity_id = id,
+    state = "idle",
+    attributes = mapOf("friendly_name" to (name?.takeIf { it.isNotBlank() } ?: "Phone battery"))
+)
+
 // Duplicate entity-card instances ("entity_id#<uuid>").
 private const val ENTITY_INSTANCE_IDS_KEY = "entity_instance_ids_v1"
 
@@ -2169,9 +2363,7 @@ private fun saveEntityInstanceIds(prefs: SharedPreferences, ids: List<String>) {
 }
 
 /** Default config for a freshly added clock card. */
-fun newClockCardConfig(): Map<String, Any> = mapOf(
-    CLOCK_SHOW_SECONDS_KEY to false,
-    CLOCK_SHOW_DATE_KEY to false,
+fun newClockCardConfig(): Map<String, Any> = defaultClockFaceConfig() + mapOf(
     "card_span_x" to 2,
     "card_span_y" to 4,
     "card_height_default" to false,
@@ -2202,8 +2394,36 @@ private fun isFactoryCameraConfig(config: Map<String, Any>?): Boolean =
     config?.containsKey(FACTORY_CAMERA_SOURCE_KEY) == true
 
 internal fun factorySpecForEntity(entity: HAEntity, config: Map<String, Any>?): WidgetSpec? =
-    if (isFactoryCameraConfig(config)) CAMERA_FACTORY_SPEC
-    else WidgetRegistry.spec(entity.entity_id.substringBefore("."))
+    when {
+        isFactoryCameraConfig(config) -> CAMERA_FACTORY_SPEC
+        entity.entity_id.startsWith("phone_alarm.") -> PHONE_ALARM_FACTORY_SPEC
+        entity.entity_id.startsWith("phone_battery.") -> PHONE_BATTERY_FACTORY_SPEC
+        else -> WidgetRegistry.spec(entity.entity_id.substringBefore("."))
+    }
+
+private val PHONE_ALARM_FACTORY_SPEC = WidgetSpec(
+    key = "phone_alarm",
+    title = "Phone alarm",
+    iconRes = null,
+    domain = "phone_alarm",
+    style = CardStyle.PHONE_ALARM,
+    configureQuery = ConfigureQuery(""),
+    rows = emptyList(),
+    haBindings = emptyList(),
+    actions = ServiceMap(emptyMap())
+)
+
+private val PHONE_BATTERY_FACTORY_SPEC = WidgetSpec(
+    key = "phone_battery",
+    title = "Phone battery",
+    iconRes = null,
+    domain = "phone_battery",
+    style = CardStyle.PHONE_BATTERY,
+    configureQuery = ConfigureQuery(""),
+    rows = emptyList(),
+    haBindings = emptyList(),
+    actions = ServiceMap(emptyMap())
+)
 
 private fun loadCameraCardIds(prefs: SharedPreferences): List<String> =
     prefs.getString(FACTORY_CAMERA_IDS_KEY, "")?.split(",")?.filter { it.isNotBlank() } ?: emptyList()

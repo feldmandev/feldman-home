@@ -5,11 +5,10 @@ import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.feldman.ha.ui.cards.ExpressiveCanvasSetting
 import com.feldman.motion.feldmanFont
+import com.feldman.motion.rememberExpressiveDesign
 
 /**
  * Title for a top-level page's app bar.
@@ -21,7 +20,7 @@ import com.feldman.motion.feldmanFont
  */
 @Composable
 fun AppPageTitle(text: String, color: Color? = null) {
-    if (ExpressiveCanvasSetting.isEnabled(LocalContext.current)) {
+    if (rememberExpressiveDesign()) {
         Text(
             text = text,
             color = color ?: colorScheme.primary,

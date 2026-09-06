@@ -72,7 +72,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
         val api = getStoredApi(this) ?: provideHAApi(token = token, baseUrl = baseUrl)
 
         setContent {
-            AppTheme {
+            MotionTheme {
                 ConfigureScreen(
                     api = api,
                     spec = spec,
@@ -191,7 +191,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
     ) {
         val context = androidx.compose.ui.platform.LocalContext.current
         val haptic = LocalHapticFeedback.current
-        val themeRepository = remember(context) { ThemeRepository(context) }
+        val themeRepository = remember(context) { MotionThemeRepository(context) }
         val motionLevel by themeRepository.motionLevel.collectAsState(initial = MotionLevel.MEDIUM)
 
         var allEntities by remember { mutableStateOf<List<HAEntity>>(emptyList()) }

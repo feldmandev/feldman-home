@@ -296,7 +296,9 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
 
     implementation(libs.material.kolor)
-    implementation(libs.motionbutton)
+    implementation(libs.motion)
+    implementation(libs.clock.alarm.ui)
+    implementation(libs.androidx.graphics.shapes)
 
 
     implementation(libs.coil.compose)

@@ -27,7 +27,7 @@ import com.feldman.ha.ui.navigation.AppState
 import com.feldman.ha.widgets.ROW_STYLE_TOGGLE
 import com.feldman.ha.widgets.orderPickerOptions
 import com.feldman.ha.widgets.pickerOptionKey
-import com.feldman.motion.SettingsScaffold
+import com.feldman.motion.MotionScaffold
 import com.feldman.motion.rememberSymbolPainter
 import kotlin.math.roundToInt
 import com.feldman.ha.ui.cards.pickerOptionsForEntity
@@ -334,7 +334,7 @@ fun CustomFeatureDetailPage(
                 onPick = { cfIcon = it; showCfIconPicker = false }
             )
         }
-        SettingsScaffold(
+        MotionScaffold(
             scaffoldModifier = Modifier.fillMaxSize(),
             contentWindowInsets = WindowInsets(0.dp),
             topBar = {

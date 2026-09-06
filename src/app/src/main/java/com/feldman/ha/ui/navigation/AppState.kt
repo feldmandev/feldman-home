@@ -33,6 +33,8 @@ data class AppState(
     val configEntityId: String?,
     val onConfigEntityIdChange: (String?) -> Unit,
     val onShowSettings: () -> Unit,
+    val dashboardFullscreen: Boolean = false,
+    val onDashboardFullscreenChange: (Boolean) -> Unit = {},
     val onFullScreenChange: (Boolean) -> Unit,
     val dashboardEntitySheetState: DashboardEntitySheetState? = null,
     val hostManagesDashboardBackground: Boolean = false,
@@ -58,6 +60,7 @@ data class AppState(
     val onDashboardEditActionHandled: (Int) -> Unit = {},
     val externalSheetEntityId: String? = null,
     val externalSheetRequestId: Int = 0,
+    val onExternalSheetOpened: () -> Unit = {},
     // Hosts with their own chrome (e.g. Clock's standby screensaver) can hide the dashboard
     // top bar; in Home it is always shown.
     val showDashboardTopBar: Boolean = true,
@@ -67,6 +70,7 @@ data class AppState(
     val inlineCardSettings: Boolean = false,
     // Empty-dashboard-space tap outside edit mode (Clock standby: exit the screensaver).
     val onDashboardBackgroundTap: (() -> Unit)? = null,
+    val onRefreshEntities: () -> Unit = {},
 )
 
 val LocalAppState = compositionLocalOf<AppState> { error("AppState not provided") }

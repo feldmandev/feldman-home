@@ -35,7 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.feldman.ha.data.HAEntity
-import com.feldman.motion.SettingsScaffold
+import com.feldman.motion.MotionScaffold
 import com.feldman.motion.rememberSymbolPainter
 import com.feldman.ha.ui.cards.evaluateCondition
 import com.feldman.ha.ui.cards.resolveLabelBlocks
@@ -66,7 +66,7 @@ internal fun ButtonLabelEditorPage(
         onBlocksChange(blocks.toMutableList().also { it.add(target, it.removeAt(index)) })
     }
 
-    SettingsScaffold(
+    MotionScaffold(
         scaffoldModifier = Modifier.fillMaxSize(),
         topBar = {
             CenterAlignedTopAppBar(

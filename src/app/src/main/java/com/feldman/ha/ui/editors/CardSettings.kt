@@ -1,6 +1,5 @@
 package com.feldman.ha.ui.editors
 
-import androidx.activity.compose.BackHandler
 import com.feldman.ha.widgets.*
 import com.feldman.ha.api.HomeAssistantApi
 import androidx.compose.foundation.Canvas
@@ -38,10 +37,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.feldman.ha.data.HAEntity
 import com.feldman.ha.ui.navigation.LocalAppState
+import com.feldman.ha.ui.navigation.AppDest
+import com.feldman.ha.ui.navigation.LocalMotionDestinationPage
 import com.feldman.ha.ui.pages.SettingsTextField
 import com.feldman.ha.ui.pages.SettingsTopBar
 import com.feldman.ha.ui.pages.CustomFeatureDetailPage
-import com.feldman.motion.navigation.Navigator
+import com.feldman.ha.ui.pages.entityIdOfInstance
+import com.feldman.motion.MotionNavigator as Navigator
 import com.feldman.motion.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -77,6 +79,25 @@ import com.feldman.ha.ui.cards.evaluateCondition
 import com.feldman.ha.ui.cards.pickerOptionsForEntity
 import com.feldman.ha.ui.cards.resolveLabelBlocks
 import com.feldman.ha.ui.cards.evaluateSupported
+import com.feldman.ha.ui.cards.ClockFaceStyle
+import com.feldman.ha.ui.cards.CLOCK_ALARM_COLOR_KEY
+import com.feldman.ha.ui.cards.CLOCK_DATE_COLOR_KEY
+import com.feldman.ha.ui.cards.CLOCK_DATE_FORMAT_KEY
+import com.feldman.ha.ui.cards.CLOCK_DATE_SIZE_KEY
+import com.feldman.ha.ui.cards.CLOCK_DATE_SPACING_KEY
+import com.feldman.ha.ui.cards.CLOCK_HOUR_COLOR_KEY
+import com.feldman.ha.ui.cards.CLOCK_MINUTE_COLOR_KEY
+import com.feldman.ha.ui.cards.CLOCK_ROUNDNESS_KEY
+import com.feldman.ha.ui.cards.CLOCK_SCALE_KEY
+import com.feldman.ha.ui.cards.CLOCK_SHOW_DATE_KEY
+import com.feldman.ha.ui.cards.CLOCK_SHOW_NEXT_ALARM_KEY
+import com.feldman.ha.ui.cards.CLOCK_SHOW_SECONDS_KEY
+import com.feldman.ha.ui.cards.CLOCK_STYLE_KEY
+import com.feldman.ha.ui.cards.CLOCK_TIME_SPACING_KEY
+import com.feldman.ha.ui.cards.CLOCK_WEIGHT_KEY
+import com.feldman.ha.ui.cards.CLOCK_WIDTH_KEY
+import com.feldman.ha.ui.cards.CLOCK_WIDTH_VALUE_KEY
+import com.feldman.ha.ui.cards.defaultClockFaceConfig
 
 internal const val CARD_LAYOUT_MIN_WIDTH = 2
 private const val CARD_LAYOUT_DEFAULT_WIDTH = 2
@@ -102,6 +123,24 @@ private val CAMERA_INTERVAL_OPTIONS = listOf(
     CameraIntervalOption("10 min", 600),
 )
 
+private val CLOCK_DATE_FORMATS = listOf(
+    "Fri, Aug 21" to "EEE, MMM d",
+    "Friday, August 21" to "EEEE, MMMM d",
+    "21 August" to "d MMMM",
+    "21/08" to "dd/MM"
+)
+
+private val CLOCK_PRESET_COLORS: List<Int?> = listOf(
+    null,
+    0xFFFFFFFF.toInt(),
+    0xFFB8C4FF.toInt(),
+    0xFF9EDAFF.toInt(),
+    0xFFA8E6CF.toInt(),
+    0xFFFFD18A.toInt(),
+    0xFFFFA8A8.toInt(),
+    0xFFD7B5FF.toInt()
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FactoryCardSettings(
@@ -116,6 +155,7 @@ fun FactoryCardSettings(
     onDismiss: () -> Unit,
     allEntities: List<HAEntity> = emptyList(),
     onNavigate: Navigator,
+    onRepickEntity: ((HAEntity) -> Unit)? = null,
     // Dialogs live in their own window and ignore any visual transform on the host
     // composition (e.g. the Clock standby's rotated screensaver); such hosts render inline.
     useDialog: Boolean = true
@@ -142,7 +182,7 @@ fun FactoryCardSettings(
         ((landscapeWidthDp / colWidthDp) + 0.5f).toInt().coerceIn(4, 16)
     }
     val haptic = LocalHapticFeedback.current
-    val themeRepository = remember(context) { ThemeRepository(context) }
+    val themeRepository = remember(context) { MotionThemeRepository(context) }
     val motionLevel by themeRepository.motionLevel.collectAsState(initial = MotionLevel.MEDIUM)
     val motionSpecs = MotionSpecs.withLevel(motionLevel)
 
@@ -162,6 +202,7 @@ fun FactoryCardSettings(
     var btnTarget by remember(config) { mutableStateOf(config["entityId"] as? String ?: "") }
     var btnServiceData by remember(config) { mutableStateOf(config["data"] as? String ?: "") }
     var showEntityPicker by remember { mutableStateOf(false) }
+    var showPrimaryEntityPicker by remember { mutableStateOf(false) }
 
     var btnMode by remember(config) { mutableStateOf(if ((config["service"] as? String).isNullOrBlank()) "entity" else "service") }
 
@@ -201,6 +242,15 @@ fun FactoryCardSettings(
                 put(toggle.id, config[toggle.id] as? Boolean ?: toggle.defaultValue)
             }
         }
+    }
+    var clockConfig by remember(entity.entity_id, config) {
+        mutableStateOf(
+            defaultClockFaceConfig() + config.filterKeys { it.startsWith("clock_") }
+        )
+    }
+
+    fun setClockOption(key: String, value: Any?) {
+        clockConfig = if (value == null) clockConfig - key else clockConfig + (key to value)
     }
 
     var stateTemplate by remember(entity.entity_id, config) {
@@ -370,6 +420,7 @@ fun FactoryCardSettings(
                     put(FACTORY_CAMERA_NAME_KEY, name.trim().ifBlank { cameraId })
                     put(FACTORY_CAMERA_REFRESH_INTERVAL_KEY, cameraRefreshIntervalSec)
                 }
+                if (isClock) putAll(clockConfig)
                 put(CARD_SPAN_X_KEY, spanX.coerceIn(minSpanX, portraitColumns))
                 put(CARD_SPAN_Y_KEY, if (isDefaultHeight) previewMinSpanY else spanY.coerceIn(previewMinSpanY, CARD_LAYOUT_MAX_HEIGHT))
                 put("card_height_default", isDefaultHeight)
@@ -388,7 +439,9 @@ fun FactoryCardSettings(
                     spec.rows.filterIsInstance<PickerRowSpec>()
                         .find { it.id == rowId }?.style?.let { put(it.configKey, style) }
                 }
-                toggleValues.forEach { (k, v) -> put(k, v) }
+                toggleValues.forEach { (k, v) ->
+                    if (!isClock || k !in clockConfig) put(k, v)
+                }
             } as Map<String, Any>
         }
     }
@@ -439,6 +492,7 @@ fun FactoryCardSettings(
             newConfig[FACTORY_CAMERA_REFRESH_INTERVAL_KEY] =
                 cameraRefreshIntervalSec.coerceIn(CAMERA_REFRESH_MIN_SEC, CAMERA_REFRESH_MAX_SEC)
         }
+        if (isClock) newConfig.putAll(clockConfig)
         newConfig[CARD_SPAN_X_KEY] = effectiveSpanX
         newConfig[CARD_SPAN_Y_KEY] = effectiveSpanY
         newConfig["card_height_default"] = isDefaultHeight
@@ -461,7 +515,9 @@ fun FactoryCardSettings(
             spec.rows.filterIsInstance<PickerRowSpec>()
                 .find { it.id == rowId }?.style?.let { newConfig[it.configKey] = style }
         }
-        toggleValues.forEach { (k, v) -> newConfig[k] = v }
+        toggleValues.forEach { (k, v) ->
+            if (!isClock || k !in clockConfig) newConfig[k] = v
+        }
         configs[entity.entity_id] = newConfig
         saveConfigs()
         onUpdated()
@@ -523,14 +579,10 @@ fun FactoryCardSettings(
 
     fun openCustomFeatureEditor(featureId: String?) {
         saveCurrentSettings()
-        customFeatureEditorId = featureId
-        customFeatureSaveText = if (featureId != null) "Save changes" else "Add feature"
-        customFeatureSaveEnabled = featureId != null
-        customFeatureSaveAction = {}
-        showCustomFeatureEditor = true
+        onNavigate(AppDest.CustomFeatureDetail(entity.entity_id, featureId))
     }
 
-    BackHandler {
+    val settingsBack: () -> Unit = {
         if (showLabelEditor) {
             showLabelEditor = false
         } else if (showCustomFeatureEditor) {
@@ -542,99 +594,15 @@ fun FactoryCardSettings(
         }
     }
 
-    // ── Picker-options edit dialog ────────────────────────────────────────────
-    editingRowId?.let { rowId ->
-        val picker = spec.rows.filterIsInstance<PickerRowSpec>().find { it.id == rowId }
-        if (picker != null) {
-            AlertDialog(
-                onDismissRequest = { editingRowId = null },
-                title = { Text(rowDisplayName(spec, rowId)) },
-                text = {
-                    Column {
-                        picker.style?.let { styleSpec ->
-                            Text(
-                                "Style",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                styleSpec.options.forEach { option ->
-                                    val selected = (rowStyles[rowId] ?: styleSpec.default) == option.id
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = { rowStyles[rowId] = option.id },
-                                        label = { Text(option.label) }
-                                    )
-                                }
-                            }
-                            // Only the multi-button style has options worth hiding; a single
-                            // toggle has none, so the list below would be meaningless.
-                            if ((rowStyles[rowId] ?: styleSpec.default) == ROW_STYLE_TOGGLE) {
-                                return@Column
-                            }
-                            Spacer(Modifier.height(16.dp))
-                        }
-                        // List the options actually rendered for THIS entity (built-ins filtered by
-                        // supportedIf + the entity's dynamic modes), so the ids we hide match what
-                        // the card shows. Iterating the static spec options would store ids that
-                        // never line up with dynamic modes, and the hide would silently do nothing.
-                        val entityOptionIds = pickerOptionsForEntity(picker, entity).map { it.id }
-                        pickerOptionsForEntity(picker, entity).forEach { opt ->
-                            // Mirror the card's own hidden logic (isPickerOptionHidden): match by
-                            // normalized key so real aliases line up, but ignore phantom leftovers —
-                            // a hidden built-in "medium" must not read as hiding an entity whose real
-                            // mode is "mid". Otherwise the checkbox and the card disagree.
-                            val optKey = pickerOptionKey(rowId, opt.id)
-                            val isHidden = isPickerOptionHidden(rowId, opt.id, pickerHidden[rowId].orEmpty(), entityOptionIds)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        val cur = pickerHidden[rowId] ?: emptySet()
-                                        pickerHidden[rowId] = if (isHidden) {
-                                            cur.filterNot { pickerOptionKey(rowId, it) == optKey }.toSet()
-                                        } else {
-                                            cur + opt.id
-                                        }
-                                    }
-                                    .padding(vertical = 10.dp)
-                            ) {
-                                Checkbox(checked = !isHidden, onCheckedChange = null)
-                                Spacer(Modifier.width(12.dp))
-                                Text(opt.label, modifier = Modifier.weight(1f))
-                                if (opt.id != opt.label) {
-                                    Text(
-                                        opt.id,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.outline
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { editingRowId = null }) { Text("Done") }
-                }
-            )
-        }
-    }
-
-
-
     // ── Main dialog (or inline fullscreen overlay for rotated/embedded hosts) ──
-    val settingsDismissRequest = {
-        if (showLabelEditor) {
-            showLabelEditor = false
-        } else if (showCustomFeatureEditor) {
-            closeCustomFeatureEditor()
-        } else {
-            onDismiss()
-        }
-    }
+    val settingsDismissRequest = settingsBack
     FactoryCardSettingsContainer(useDialog = useDialog, onDismissRequest = settingsDismissRequest) {
+        LocalMotionDestinationPage(
+            routeId = "card-settings:${entity.entity_id}",
+            label = "Card settings",
+            onBack = settingsBack,
+            modifier = Modifier.fillMaxSize()
+        ) {
         // A Dialog window starts without any theme, so re-apply AppTheme there; inline
         // hosts already provide a theme (e.g. standby's forced black scheme) — keep it.
         OptionalAppTheme(useAppTheme = useDialog) {
@@ -642,7 +610,7 @@ fun FactoryCardSettings(
                 val scrollState = rememberScrollState()
                 val scope = rememberCoroutineScope()
                 Box(Modifier.fillMaxSize()) {
-                    SettingsScaffold(
+                    MotionScaffold(
                         scrollState = scrollState,
                         // The same bar every settings page uses, rather than a local copy that
                         // drifted: bold title, matching back button, matching container.
@@ -795,6 +763,56 @@ fun FactoryCardSettings(
                                 }
                             }
 
+                            if (onRepickEntity != null) {
+                                section {
+                                    item {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .clickable { showPrimaryEntityPicker = true }
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    rememberSymbolPainter("home_iot_device"),
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            }
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    "Entity",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    entityIdOfInstance(entity.entity_id),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Icon(
+                                                rememberSymbolPainter("chevron_right"),
+                                                contentDescription = "Choose another entity",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             if (isButton) {
                                 // ── Label ─────────────────────────────────────────────
                                 section {
@@ -896,6 +914,13 @@ fun FactoryCardSettings(
                                                     .padding(vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
+                                                Icon(
+                                                    rememberSymbolPainter("home_iot_device"),
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                                Spacer(Modifier.width(12.dp))
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(
                                                         if (btnTarget.isBlank()) "Choose entity" else eName,
@@ -1024,6 +1049,225 @@ fun FactoryCardSettings(
                                                         label = { Text(opt.label) }
                                                     )
                                                 }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (isClock) {
+                                val selectedClockStyle = ClockFaceStyle.from(clockConfig[CLOCK_STYLE_KEY])
+
+                                title("Clock design")
+                                section {
+                                    item(padding = 16.dp) {
+                                        androidx.compose.foundation.layout.FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            ClockFaceStyle.entries.forEach { style ->
+                                                FilterChip(
+                                                    selected = selectedClockStyle == style,
+                                                    onClick = { setClockOption(CLOCK_STYLE_KEY, style.id) },
+                                                    label = { Text(style.label) },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            painter = rememberSymbolPainter(
+                                                                if (style == ClockFaceStyle.ANALOG) "schedule" else "digital_clock"
+                                                            ),
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                title("Display")
+                                section {
+                                    item(padding = 16.dp) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                            if (selectedClockStyle == ClockFaceStyle.ANALOG) {
+                                                ClockSettingSwitch(
+                                                    title = "Show seconds",
+                                                    description = "Show the moving seconds dot",
+                                                    checked = clockConfig[CLOCK_SHOW_SECONDS_KEY] as? Boolean ?: false,
+                                                    onCheckedChange = { setClockOption(CLOCK_SHOW_SECONDS_KEY, it) }
+                                                )
+                                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                            }
+                                            ClockSettingSwitch(
+                                                title = "Show day and date",
+                                                description = "Place it directly below the time",
+                                                checked = clockConfig[CLOCK_SHOW_DATE_KEY] as? Boolean ?: true,
+                                                onCheckedChange = { setClockOption(CLOCK_SHOW_DATE_KEY, it) }
+                                            )
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                            ClockSettingSwitch(
+                                                title = "Show next alarm",
+                                                description = "Use the next system alarm",
+                                                checked = clockConfig[CLOCK_SHOW_NEXT_ALARM_KEY] as? Boolean ?: true,
+                                                onCheckedChange = { setClockOption(CLOCK_SHOW_NEXT_ALARM_KEY, it) }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                title("Colors")
+                                section {
+                                    item(padding = 16.dp) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                                            ClockColorSetting(
+                                                label = "Hours",
+                                                selected = clockConfig[CLOCK_HOUR_COLOR_KEY] as? Number,
+                                                themeColor = MaterialTheme.colorScheme.primary,
+                                                onSelected = { setClockOption(CLOCK_HOUR_COLOR_KEY, it) }
+                                            )
+                                            ClockColorSetting(
+                                                label = "Minutes",
+                                                selected = clockConfig[CLOCK_MINUTE_COLOR_KEY] as? Number,
+                                                themeColor = MaterialTheme.colorScheme.onSurface,
+                                                onSelected = { setClockOption(CLOCK_MINUTE_COLOR_KEY, it) }
+                                            )
+                                            if (clockConfig[CLOCK_SHOW_DATE_KEY] as? Boolean != false) {
+                                                ClockColorSetting(
+                                                    label = "Day and date",
+                                                    selected = clockConfig[CLOCK_DATE_COLOR_KEY] as? Number,
+                                                    themeColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    onSelected = { setClockOption(CLOCK_DATE_COLOR_KEY, it) }
+                                                )
+                                            }
+                                            if (clockConfig[CLOCK_SHOW_NEXT_ALARM_KEY] as? Boolean != false) {
+                                                ClockColorSetting(
+                                                    label = "Next alarm",
+                                                    selected = clockConfig[CLOCK_ALARM_COLOR_KEY] as? Number,
+                                                    themeColor = MaterialTheme.colorScheme.tertiary,
+                                                    onSelected = { setClockOption(CLOCK_ALARM_COLOR_KEY, it) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                title("Clock appearance")
+                                section {
+                                    item(padding = 16.dp) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                                            Text("Text width", style = MaterialTheme.typography.bodyLarge)
+                                            val clockWidthMode = clockConfig[CLOCK_WIDTH_KEY] as? String ?: "auto"
+                                            val clockWidth = (clockConfig[CLOCK_WIDTH_VALUE_KEY] as? Number)?.toInt()
+                                                ?: when (clockConfig[CLOCK_WIDTH_KEY] as? String) {
+                                                    "thin" -> 50
+                                                    "wide" -> 190
+                                                    else -> 100
+                                                }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                listOf(
+                                                    Triple("auto", "Auto", null),
+                                                    Triple("thin", "Thin", 50),
+                                                    Triple("normal", "Normal", 100),
+                                                    Triple("wide", "Wide", 151)
+                                                ).forEach { (id, label, width) ->
+                                                    FilterChip(
+                                                        selected = clockWidthMode == id,
+                                                        onClick = {
+                                                            setClockOption(CLOCK_WIDTH_KEY, id)
+                                                            if (width != null) {
+                                                                setClockOption(CLOCK_WIDTH_VALUE_KEY, width)
+                                                            }
+                                                        },
+                                                        label = { Text(label) }
+                                                    )
+                                                }
+                                            }
+                                            if (clockWidthMode == "auto") {
+                                                Text(
+                                                    "Uses the widest text that fits this card safely.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            } else {
+                                                ClockSettingSlider(
+                                                    title = "Advanced width",
+                                                    value = clockWidth,
+                                                    range = 25..151,
+                                                    suffix = "",
+                                                    onValueChange = {
+                                                        setClockOption(CLOCK_WIDTH_VALUE_KEY, it)
+                                                        setClockOption(
+                                                            CLOCK_WIDTH_KEY,
+                                                            when (it) {
+                                                                50 -> "thin"
+                                                                100 -> "normal"
+                                                                151 -> "wide"
+                                                                else -> "custom"
+                                                            }
+                                                        )
+                                                    }
+                                                )
+                                            }
+                                            ClockSettingSlider(
+                                                title = "Overall size",
+                                                value = (clockConfig[CLOCK_SCALE_KEY] as? Number)?.toInt() ?: 100,
+                                                range = 50..150,
+                                                onValueChange = { setClockOption(CLOCK_SCALE_KEY, it) }
+                                            )
+                                            ClockSettingSlider(
+                                                title = "Weight",
+                                                value = (clockConfig[CLOCK_WEIGHT_KEY] as? Number)?.toInt() ?: 100,
+                                                range = 70..130,
+                                                onValueChange = { setClockOption(CLOCK_WEIGHT_KEY, it) }
+                                            )
+                                            ClockSettingSlider(
+                                                title = "Roundness",
+                                                value = (clockConfig[CLOCK_ROUNDNESS_KEY] as? Number)?.toInt() ?: 100,
+                                                range = 0..200,
+                                                onValueChange = { setClockOption(CLOCK_ROUNDNESS_KEY, it) }
+                                            )
+                                            if (selectedClockStyle != ClockFaceStyle.ANALOG) {
+                                                ClockSettingSlider(
+                                                    title = "Hour–minute spacing",
+                                                    value = (clockConfig[CLOCK_TIME_SPACING_KEY] as? Number)?.toInt() ?: 0,
+                                                    range = 0..24,
+                                                    suffix = " dp",
+                                                    onValueChange = { setClockOption(CLOCK_TIME_SPACING_KEY, it) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (clockConfig[CLOCK_SHOW_DATE_KEY] as? Boolean != false) {
+                                    title("Day and date")
+                                    section {
+                                        item(padding = 16.dp) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                                Text("Format", style = MaterialTheme.typography.bodyLarge)
+                                                androidx.compose.foundation.layout.FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    CLOCK_DATE_FORMATS.forEach { (label, pattern) ->
+                                                        FilterChip(
+                                                            selected = (clockConfig[CLOCK_DATE_FORMAT_KEY] as? String ?: "EEE, MMM d") == pattern,
+                                                            onClick = { setClockOption(CLOCK_DATE_FORMAT_KEY, pattern) },
+                                                            label = { Text(label) }
+                                                        )
+                                                    }
+                                                }
+                                                ClockSettingSlider(
+                                                    title = "Date size",
+                                                    value = (clockConfig[CLOCK_DATE_SIZE_KEY] as? Number)?.toInt() ?: 100,
+                                                    range = 60..140,
+                                                    onValueChange = { setClockOption(CLOCK_DATE_SIZE_KEY, it) }
+                                                )
+                                                ClockSettingSlider(
+                                                    title = "Space below time",
+                                                    value = (clockConfig[CLOCK_DATE_SPACING_KEY] as? Number)?.toInt() ?: 0,
+                                                    range = 0..24,
+                                                    suffix = " dp",
+                                                    onValueChange = { setClockOption(CLOCK_DATE_SPACING_KEY, it) }
+                                                )
                                             }
                                         }
                                     }
@@ -1246,34 +1490,17 @@ fun FactoryCardSettings(
                                 }
 
                                 // ── Spec toggles ──────────────────────────────────────────
-                                if (spec.toggles.isNotEmpty()) {
+                                val supportedToggles = spec.toggles.filter { evaluateSupported(it.supportedIf, entity) }
+                                if (supportedToggles.isNotEmpty()) {
                                     section {
-                                        spec.toggles.forEach { toggle ->
-                                            item(padding = 16.dp) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) {
-                                                    if (toggle.icon != null) {
-                                                        Icon(
-                                                            rememberSymbolPainter(toggle.icon),
-                                                            contentDescription = null,
-                                                            tint = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier.size(22.dp)
-                                                        )
-                                                        Spacer(Modifier.width(12.dp))
-                                                    }
-                                                    Text(
-                                                        text = toggle.label,
-                                                        style = MaterialTheme.typography.bodyLarge,
-                                                        modifier = Modifier.weight(1f)
-                                                    )
-                                                    Switch(
-                                                        checked = toggleValues[toggle.id] ?: toggle.defaultValue,
-                                                        onCheckedChange = { toggleValues[toggle.id] = it }
-                                                    )
-                                                }
-                                            }
+                                        supportedToggles.forEach { toggle ->
+                                            switchItem(
+                                                key = "toggle:${toggle.id}",
+                                                title = toggle.label,
+                                                checked = toggleValues[toggle.id] ?: toggle.defaultValue,
+                                                onCheckedChange = { toggleValues[toggle.id] = it },
+                                                icon = toggle.icon?.let { rememberSymbolPainter(it) }
+                                            )
                                         }
                                     }
                                 }
@@ -1309,7 +1536,7 @@ fun FactoryCardSettings(
                                                     .fillMaxWidth()
                                                     .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(4.dp))
                                             ) {
-                                                ReorderableColumn(
+                                                MotionReorderableColumn(
                                                     list = visibleRows,
                                                     onSettle = { from, to ->
                                                         if (from != to) {
@@ -1325,7 +1552,7 @@ fun FactoryCardSettings(
                                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                                     modifier = Modifier.fillMaxWidth()
                                                 ) { _, rowId, isDragging, visualIndex ->
-                                                    ReorderableItem {
+                                                    MotionReorderableItem {
                                                         val isPicker = spec.rows.filterIsInstance<PickerRowSpec>().any { it.id == rowId }
                                                         val isCustom = rowId.startsWith("custom_")
 
@@ -1724,11 +1951,43 @@ fun FactoryCardSettings(
                         // Fullscreen editor overlays and the floating save dock are Box children,
                         // NOT scaffold content: the scaffold body is a verticalScroll Column, and a
                         // nested scrollable page measured with its infinite height crashes Compose.
+                        editingRowId?.let { rowId ->
+                            val picker = spec.rows.filterIsInstance<PickerRowSpec>().find { it.id == rowId }
+                            if (picker != null) {
+                                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                                    LocalMotionDestinationPage(
+                                        routeId = "picker-options:${entity.entity_id}:$rowId",
+                                        label = rowDisplayName(spec, rowId),
+                                        onBack = { editingRowId = null },
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        PickerOptionsEditorPage(
+                                            pageTitle = rowDisplayName(spec, rowId),
+                                            rowId = rowId,
+                                            picker = picker,
+                                            entity = entity,
+                                            selectedStyle = picker.style?.let { rowStyles[rowId] ?: it.default },
+                                            hiddenOptions = pickerHidden[rowId].orEmpty(),
+                                            onStyleSelected = { rowStyles[rowId] = it },
+                                            onHiddenOptionsChanged = { pickerHidden[rowId] = it },
+                                            onBack = { editingRowId = null }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         if (showLabelEditor) {
                             Surface(
                                 modifier = Modifier.fillMaxSize(),
                                 color = MaterialTheme.colorScheme.surface
                             ) {
+                                LocalMotionDestinationPage(
+                                    routeId = "button-label:${entity.entity_id}",
+                                    label = "Button label",
+                                    onBack = { showLabelEditor = false },
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
                                 ButtonLabelEditorPage(
                                     staticLabel = btnLabel,
                                     blocks = btnLabelBlocks,
@@ -1737,6 +1996,7 @@ fun FactoryCardSettings(
                                     defaultEntityId = btnTarget,
                                     onBack = { showLabelEditor = false }
                                 )
+                                }
                             }
                         }
 
@@ -1762,7 +2022,7 @@ fun FactoryCardSettings(
                             }
                         }
 
-                        ConfigureCardSaveDock(
+                        if (editingRowId == null) ConfigureCardSaveDock(
                             pageScrollState = scrollState,
                             text = when {
                                 showLabelEditor -> "Done"
@@ -1815,6 +2075,82 @@ fun FactoryCardSettings(
                     }
                 }
             )
+        }
+
+        if (showPrimaryEntityPicker && onRepickEntity != null) {
+            EntityPickerDialog(
+                allEntities = allEntities,
+                title = "Choose card entity",
+                actionableOnly = false,
+                useDialog = useDialog,
+                onDismiss = { showPrimaryEntityPicker = false },
+                onPick = { entityId ->
+                    allEntities.firstOrNull { it.entity_id == entityId }?.let(onRepickEntity)
+                    showPrimaryEntityPicker = false
+                }
+            )
+        }
+        }
+    }
+}
+
+@Composable
+private fun PickerOptionsEditorPage(
+    pageTitle: String,
+    rowId: String,
+    picker: PickerRowSpec,
+    entity: HAEntity,
+    selectedStyle: String?,
+    hiddenOptions: Set<String>,
+    onStyleSelected: (String) -> Unit,
+    onHiddenOptionsChanged: (Set<String>) -> Unit,
+    onBack: () -> Unit
+) {
+    val options = pickerOptionsForEntity(picker, entity)
+    val optionIds = options.map { it.id }
+    MotionScaffold(
+        scaffoldModifier = Modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets(0.dp),
+        topBar = { SettingsTopBar(title = pageTitle, onBack = onBack) }
+    ) {
+        picker.style?.let { style ->
+            title("Style")
+            section {
+                style.options.forEach { option ->
+                    choiceItem(
+                        key = "style:${option.id}",
+                        title = option.label,
+                        selected = selectedStyle == option.id,
+                        onClick = { onStyleSelected(option.id) }
+                    )
+                }
+            }
+        }
+
+        if (selectedStyle != ROW_STYLE_TOGGLE) {
+            title("Visible options")
+            section {
+                options.forEach { option ->
+                    val key = pickerOptionKey(rowId, option.id)
+                    val hidden = isPickerOptionHidden(rowId, option.id, hiddenOptions, optionIds)
+                    switchItem(
+                        key = "option:${option.id}",
+                        title = option.label,
+                        description = option.id.takeIf { it != option.label },
+                        checked = !hidden,
+                        onCheckedChange = { visible ->
+                            onHiddenOptionsChanged(
+                                if (visible) {
+                                    hiddenOptions.filterNot { pickerOptionKey(rowId, it) == key }.toSet()
+                                } else {
+                                    hiddenOptions + option.id
+                                }
+                            )
+                        },
+                        icon = (option.icon as? String)?.let { rememberSymbolPainter(it) }
+                    )
+                }
+            }
         }
     }
 }
@@ -1875,12 +2211,6 @@ fun ConfigureCardSaveDock(
             modifier = Modifier
                 .matchParentSize()
                 .background(dockGradient)
-                
-        )
-        Spacer(
-            modifier = Modifier
-                .matchParentSize()
-                .background(dockGradient)
         )
 
         MotionButton(
@@ -1903,6 +2233,96 @@ fun ConfigureCardSaveDock(
                 outlineWidth = 0.dp,
                 outlineColor = scheme.outline
             )
+        )
+    }
+}
+
+@Composable
+private fun ClockSettingSwitch(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun ClockColorSetting(
+    label: String,
+    selected: Number?,
+    themeColor: Color,
+    onSelected: (Number?) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CLOCK_PRESET_COLORS.forEach { preset ->
+                val selectedHere = if (preset == null) selected == null else selected?.toInt() == preset
+                val swatch = preset?.let(::Color) ?: themeColor
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(swatch)
+                        .clickable { onSelected(preset) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (selectedHere) {
+                        Icon(
+                            painter = rememberSymbolPainter("check"),
+                            contentDescription = "Selected $label color",
+                            tint = contentColorFor(swatch),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else if (preset == null) {
+                        Icon(
+                            painter = rememberSymbolPainter("palette"),
+                            contentDescription = "Use theme color",
+                            tint = contentColorFor(swatch),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClockSettingSlider(
+    title: String,
+    value: Int,
+    range: IntRange,
+    suffix: String = "%",
+    onValueChange: (Int) -> Unit
+) {
+    Column {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(
+                "$value$suffix",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onValueChange(it.roundToInt()) },
+            valueRange = range.first.toFloat()..range.last.toFloat()
         )
     }
 }
@@ -2359,17 +2779,16 @@ private fun FactoryCardSettingsContainer(
             onDismissRequest = onDismissRequest,
             properties = DialogProperties(
                 usePlatformDefaultWidth = false,
-                dismissOnBackPress = true,
+                dismissOnBackPress = false,
                 decorFitsSystemWindows = false
             )
         ) { content() }
     } else {
-        androidx.activity.compose.BackHandler(onBack = onDismissRequest)
         Box(Modifier.fillMaxSize()) { content() }
     }
 }
 
 @Composable
 private fun OptionalAppTheme(useAppTheme: Boolean, content: @Composable () -> Unit) {
-    if (useAppTheme) AppTheme { content() } else content()
+    if (useAppTheme) MotionTheme { content() } else content()
 }

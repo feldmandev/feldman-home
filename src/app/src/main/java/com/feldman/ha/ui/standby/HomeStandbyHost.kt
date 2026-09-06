@@ -59,12 +59,13 @@ import com.feldman.ha.ui.navigation.AppNavHost
 import com.feldman.ha.ui.navigation.AppState
 import com.feldman.ha.ui.navigation.LocalAppState
 import com.feldman.ha.ui.pages.SetupPage
+import com.feldman.ha.ui.pages.DashboardFullscreenSetting
 import com.feldman.ha.widgets.WidgetNetworkGate
 import com.feldman.ha.widgets.WidgetRegistry
 import com.feldman.motion.MotionLevel
-import com.feldman.motion.ThemeRepository
-import com.feldman.motion.navigation.DestBackStack
-import com.feldman.motion.navigation.rememberMotionNavigationState
+import com.feldman.motion.MotionThemeRepository
+import com.feldman.motion.MotionDestBackStack as DestBackStack
+import com.feldman.motion.rememberMotionNavigationState
 import com.feldman.motion.rememberSymbolPainter
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
@@ -81,6 +82,10 @@ private val emptyApi = object : HomeAssistantApi {
     override suspend fun getEntities() = emptyList<HAEntity>()
     override suspend fun getStates() = emptyList<HAEntity>()
     override suspend fun getState(entityId: String) = HAEntity(entityId, "unknown", emptyMap())
+    override suspend fun getHistory(startTime: String, entityId: String, significantChangesOnly: Boolean, endTime: String?) =
+        emptyList<List<com.feldman.ha.data.HAHistoryState>>()
+    override suspend fun getLogbook(startTime: String, entityId: String, endTime: String?) =
+        emptyList<com.feldman.ha.data.HALogbookEntry>()
     override suspend fun getServices() = emptyList<Map<String, Any>>()
     override suspend fun callService(domain: String, service: String, body: Map<String, Any>) =
         retrofit2.Response.success(Unit)
@@ -180,9 +185,10 @@ fun HomeStandbyHost(
                             initialBaseUrl = "",
                             initialToken = "",
                             initialFrigateUrl = "",
+                            initialDashboardFullscreen = DashboardFullscreenSetting.isEnabled(context),
                             canDismiss = false,
                             onDismiss = {},
-                            onSave = { newBaseUrl, newToken, newFrigateUrl, oauthSession ->
+                            onSave = { newBaseUrl, newToken, newFrigateUrl, fullscreen, oauthSession ->
                                 if (oauthSession != null) {
                                     HomeAssistantAuth.saveOAuthSession(
                                         context,
@@ -198,6 +204,7 @@ fun HomeStandbyHost(
                                         newFrigateUrl
                                     )
                                 }
+                                DashboardFullscreenSetting.setEnabled(context, fullscreen)
                                 credsVersion++
                             }
                         )
@@ -586,6 +593,12 @@ private fun StandbyHomeDashboard(
     val destinations = remember(frigateUrl, token, baseUrl) {
         listOf(
             AppDest.Dashboard(),
+            AppDest.EntitySheet(""),
+            AppDest.DeviceDetails(""),
+            AppDest.History(""),
+            AppDest.Logbook(""),
+            AppDest.HistoryTargetPicker("HISTORY", ""),
+            AppDest.PhoneAlarms(),
             AppDest.Grid(frigateUrl, token),
             AppDest.Detail("", frigateUrl, token),
             AppDest.HACamera("", baseUrl, token),
@@ -600,7 +613,7 @@ private fun StandbyHomeDashboard(
         )
     }
     val currentScreen = backStack.backStack.lastOrNull() ?: AppDest.Dashboard()
-    val motionLevel by remember(context) { ThemeRepository(context).motionLevel }
+    val motionLevel by remember(context) { MotionThemeRepository(context).motionLevel }
         .collectAsState(initial = MotionLevel.MEDIUM)
     val navigationState = rememberMotionNavigationState(
         backStack = backStack.backStack,

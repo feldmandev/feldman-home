@@ -44,7 +44,7 @@ import com.feldman.ha.ui.navigation.LocalAppState
 import com.feldman.motion.MotionButton
 import com.feldman.motion.MotionButtonState
 import com.feldman.motion.MotionLevel
-import com.feldman.motion.ThemeRepository
+import com.feldman.motion.MotionThemeRepository
 import com.feldman.motion.rememberSymbolPainter
 import java.util.concurrent.ConcurrentHashMap
 
@@ -166,7 +166,7 @@ fun MediaRemoteRow(
     // Render exactly like a custom-feature button row (AppCustomFeatureRow's button): a
     // full-width MotionButton with the same colors, icon size and theme-driven motion.
     val context = LocalContext.current
-    val themeRepository = remember(context) { ThemeRepository(context) }
+    val themeRepository = remember(context) { MotionThemeRepository(context) }
     val motionLevel by themeRepository.motionLevel.collectAsState(initial = MotionLevel.MEDIUM)
 
     MotionButton(

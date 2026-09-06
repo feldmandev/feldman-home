@@ -19,7 +19,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.feldman.ha.api.getStoredApi
 import com.feldman.ha.api.provideHAApi
-import com.feldman.motion.AppTheme
+import com.feldman.motion.MotionTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -40,7 +40,7 @@ class AlarmCodeActivity : ComponentActivity() {
         val codeFormat = intent.getStringExtra("code_format")
 
         setContent {
-            AppTheme {
+            MotionTheme {
                 var code by remember { mutableStateOf("") }
                 val numeric = codeFormat == "number"
                 AlertDialog(

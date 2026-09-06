@@ -39,7 +39,7 @@ import com.feldman.ha.ui.camera.CameraPreviewScene
 import com.feldman.ha.ui.components.AppPageTitle
 import com.feldman.ha.ui.cards.CARD_CORNER_RADIUS
 import com.feldman.ha.ui.cards.cardBackgroundColor
-import com.feldman.ha.ui.cards.ExpressiveCanvasSetting
+import com.feldman.motion.rememberExpressiveDesign
 import kotlin.time.Duration.Companion.milliseconds
 
 val LocalCameraGridPreviewConfig = staticCompositionLocalOf<FrigateConfig?> { null }
@@ -125,7 +125,7 @@ fun CamerasPage(
     // Same expressive treatment as the home page: the tinted canvas is the Scaffold's own
     // background and shows through a transparent top bar, with the content riding on an inset,
     // top-rounded surface so the tint stays visible down both sides.
-    val isExpressiveCanvas = ExpressiveCanvasSetting.isEnabled(context)
+    val isExpressiveCanvas = rememberExpressiveDesign()
     // The app's card surface rather than a plain surfaceContainer: against the page's
     // surfaceContainerLow those two are nearly the same tone in dark theme, which left the camera
     // name strip blending into the background. This also matches the dashboard's cards.

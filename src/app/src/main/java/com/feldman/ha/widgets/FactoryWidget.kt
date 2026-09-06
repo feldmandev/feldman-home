@@ -48,7 +48,6 @@ import com.feldman.ha.api.getStoredApi
 import com.feldman.ha.MainActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -333,7 +332,8 @@ data class ConfigToggleSpec(
     val id: String,
     val label: String,
     val defaultValue: Boolean,
-    val icon: String? = null
+    val icon: String? = null,
+    val supportedIf: SupportedLogic? = null
 )
 
 data class ConfigEntityPickerSpec(
@@ -357,7 +357,7 @@ sealed interface RowSpec {
     val visibility: RowVisibility
 }
 
-enum class CardStyle { DEFAULT, BUTTON, CAMERA, CLOCK }
+enum class CardStyle { DEFAULT, BUTTON, CAMERA, CLOCK, PHONE_ALARM, PHONE_BATTERY }
 
 data class WidgetSpec(
     val key: String,
@@ -420,7 +420,9 @@ data class PickerOptionSpec(
      * triggered by accident is high enough to be worth a moment's friction — unlocking a door
      * from a pocket, say.
      */
-    val confirm: Boolean = false
+    val confirm: Boolean = false,
+    val confirmIfToggle: String? = null,
+    val confirmUnlessSupported: SupportedLogic? = null
 ) {
     constructor(id: String, label: String, @DrawableRes iconRes: Int, actionOverrideIfToggle: Pair<String, String>? = null) : this(
         id = id,
@@ -534,7 +536,8 @@ data class WidgetButtonSpec(
     val label: String,
     val icon: String? = null,
     val action: String, // service name (e.g. "open_cover") called on the entity's domain
-    val supportedIf: SupportedLogic? = null // per-button feature gate, e.g. cover STOP (bitmask 8)
+    val supportedIf: SupportedLogic? = null, // per-button feature gate, e.g. cover STOP (bitmask 8)
+    val confirm: Boolean = false
 )
 
 enum class Mapping { IDENTITY, SCALE255 }
@@ -1206,6 +1209,7 @@ class FactoryGlanceAppWidget(private val widgetKey: String) : GlanceAppWidget() 
             val updateCount = prefs[androidx.datastore.preferences.core.intPreferencesKey("fact_update_count")] ?: 0
             val rowOrderRaw = prefs[FACT_ROW_ORDER] ?: ""
             val widgetTheme = prefs[FACT_THEME] ?: "auto"
+            Log.d(WIDGET_LOG_TAG, "provide[$widgetKey]: id=$appWidgetId theme=$widgetTheme style=${spec.style} entity=$entityId")
             val stateAliasMap = spec.rows.filterIsInstance<PickerRowSpec>().firstOrNull()?.stateAliases
             val displayState = stateAliasMap?.get(rawSubtitle)?.replaceFirstChar { it.uppercase() }
                 ?: rawSubtitle.replace("_", " ").replaceFirstChar { it.uppercase() }
@@ -2185,10 +2189,12 @@ class ButtonAction : androidx.glance.appwidget.action.ActionCallback {
         val widgetKey = parameters[K_WIDGET_KEY] ?: return
         android.util.Log.d(WIDGET_LOG_TAG, "ButtonAction triggered for widgetKey=$widgetKey")
 
-        val stateDef = CachedPreferencesGlanceStateDefinition
         val prefs = try {
-            stateDef.getLocation(context, widgetKey)
-            withContext(Dispatchers.IO) { stateDef.getDataStore(context, widgetKey).data.first() }
+            getAppWidgetState(
+                context.applicationContext,
+                CachedPreferencesGlanceStateDefinition,
+                glanceId
+            )
         } catch (e: Exception) {
             android.util.Log.e(WIDGET_LOG_TAG, "Failed to read prefs for ButtonAction", e)
             return

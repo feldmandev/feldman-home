@@ -46,6 +46,7 @@ import com.feldman.ha.ui.setup.rememberRotatingSymbolPainter
 import com.feldman.motion.MotionButton
 import com.feldman.motion.MotionButtonState
 import com.feldman.motion.SettingsScaffold
+import com.feldman.motion.isDarkTheme
 import com.feldman.motion.rememberSymbolPainter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -156,7 +157,13 @@ fun ConnectionSettingsPage(
         SettingsScaffold(
             title = "Connection",
             scaffoldModifier = Modifier.fillMaxSize(),
-            topBar = { SettingsTopBar("Connection", onBack) }
+            topBar = {
+                SettingsTopBar(
+                    title = "Connection",
+                    onBack = onBack,
+                    chromeColor = SettingsCategoryColor.CONNECTION.container(isDarkTheme())
+                )
+            }
         ) {
             title("Instance")
             section {

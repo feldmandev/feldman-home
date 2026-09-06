@@ -496,7 +496,15 @@ object WidgetDefinitions {
                         id = "state",
                         options = listOf(
                             PickerOptionSpec("lock", "Lock", icon = "lock", color = 0xFF4CAF50),
-                            PickerOptionSpec("unlock", "Unlock", icon = "lock_open_right", color = 0xFFF44336, actionOverrideIfToggle = "unlock_opens" to "open", confirm = true),
+                            PickerOptionSpec(
+                                "unlock",
+                                "Unlock",
+                                icon = "lock_open_right",
+                                color = 0xFFF44336,
+                                actionOverrideIfToggle = "unlock_opens" to "open",
+                                confirmIfToggle = "unlock_opens",
+                                confirmUnlessSupported = SupportedLogic("supported_features", bitmask = 1)
+                            ),
                         ),
                         transitionalStates = mapOf(
                             "locking" to PickerOptionSpec("locking", "Locking", icon = "lock_clock", color = 0xFFFFC107),
@@ -512,9 +520,15 @@ object WidgetDefinitions {
                     ButtonsRowSpec(
                         id = "actions",
                         buttons = listOf(
-                            WidgetButtonSpec("open", "Open", "door_open", "open"),
+                            WidgetButtonSpec(
+                                "open",
+                                "Open",
+                                "door_open",
+                                "open",
+                                supportedIf = SupportedLogic("supported_features", bitmask = 1),
+                                confirm = true
+                            ),
                         ),
-                        hiddenIfToggle = "unlock_opens",
                         hiddenIfStates = listOf("locking", "unlocking", "opening", "closing")
                     ),
                 ),
@@ -537,7 +551,13 @@ object WidgetDefinitions {
                     )
                 ),
                 toggles = listOf(
-                    ConfigToggleSpec("unlock_opens", "Unlock picker also opens door", true, "door_open")
+                    ConfigToggleSpec(
+                        id = "unlock_opens",
+                        label = "Make Unlock open the door",
+                        defaultValue = false,
+                        icon = "door_open",
+                        supportedIf = SupportedLogic("supported_features", bitmask = 1)
+                    )
                 ),
                 sheet = SheetSpec(
                     blocks = listOf(

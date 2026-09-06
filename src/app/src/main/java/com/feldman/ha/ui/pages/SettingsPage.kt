@@ -9,7 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.feldman.ha.api.HomeAssistantAuth
 import com.feldman.ha.mobile.MobileAppRegistration
 import com.feldman.ha.widgets.WidgetSettingsActivity
-import com.feldman.motion.SettingsScaffold
+import com.feldman.motion.MotionScaffold
 import com.feldman.motion.isDarkTheme
 import com.feldman.motion.rememberSymbolPainter
 
@@ -27,7 +27,8 @@ fun SettingsPage(
     onOpenDashboard: () -> Unit,
     onOpenScreensaver: () -> Unit,
     onOpenCameras: () -> Unit,
-    onOpenPhone: () -> Unit
+    onOpenPhone: () -> Unit,
+    onOpenBroadlink: () -> Unit
 ) {
     val context = LocalContext.current
 
@@ -37,7 +38,7 @@ fun SettingsPage(
     val phoneRegistered = MobileAppRegistration.isRegistered(context)
     val isDark = isDarkTheme()
 
-    SettingsScaffold(
+    MotionScaffold(
         title = "Settings",
         scaffoldModifier = Modifier.fillMaxSize(),
         topBar = { SettingsTopBar("Settings", onBack) }
@@ -65,6 +66,18 @@ fun SettingsPage(
             )
         }
 
+        title("Remotes")
+        section {
+            pageItem(
+                title = "IR & RF setup",
+                description = "Teach commands to a Broadlink for air conditioners and other devices",
+                icon = rememberSymbolPainter("settings_remote"),
+                backgroundColor = SettingsCategoryColor.DEVICE.container(isDark),
+                iconColor = SettingsCategoryColor.DEVICE.content(isDark),
+                onClick = onOpenBroadlink
+            )
+        }
+
         title("App")
         section {
             pageItem(
@@ -77,7 +90,7 @@ fun SettingsPage(
             )
             pageItem(
                 title = "Dashboard",
-                description = "Grid size, columns, and rows",
+                description = "Fullscreen mode, grid size, columns, and rows",
                 icon = rememberSymbolPainter("dashboard"),
                 backgroundColor = SettingsCategoryColor.LAYOUT.container(isDark),
                 iconColor = SettingsCategoryColor.LAYOUT.content(isDark),

@@ -24,6 +24,7 @@ import com.feldman.ha.api.HomeAssistantAuth
 import com.feldman.ha.api.HomeAssistantOAuthSession
 import com.feldman.ha.ui.setup.normalizeOptionalNetworkUrl
 import com.feldman.motion.SettingsScaffold
+import com.feldman.motion.isDarkTheme
 import androidx.compose.ui.platform.LocalContext
 
 /**
@@ -47,7 +48,13 @@ fun CameraSettingsPage(
         SettingsScaffold(
             title = "Cameras",
             scaffoldModifier = Modifier.fillMaxSize(),
-            topBar = { SettingsTopBar("Cameras", onBack) }
+            topBar = {
+                SettingsTopBar(
+                    title = "Cameras",
+                    onBack = onBack,
+                    chromeColor = SettingsCategoryColor.MEDIA.container(isDarkTheme())
+                )
+            }
         ) {
             title("Frigate")
             section {

@@ -6,22 +6,32 @@ import androidx.compose.runtime.Composable
 import com.github.skydoves.navgraph.annotations.NavDestination
 import com.github.skydoves.navgraph.annotations.NavEdge
 import com.github.skydoves.navgraph.annotations.NavGraphRoot
-import com.feldman.motion.navigation.Dest
-import com.feldman.motion.navigation.Navigator
+import com.feldman.motion.MotionDest as Dest
+import com.feldman.motion.MotionNavigator as Navigator
 import com.feldman.ha.ui.pages.CamerasPage
 import com.feldman.ha.ui.pages.FrigateCameraPage
 import com.feldman.ha.ui.pages.HomeAssistantCameraPage
 import com.feldman.ha.ui.pages.CameraSettingsPage
 import com.feldman.ha.ui.pages.ConnectionSettingsPage
+import com.feldman.ha.ui.pages.BroadlinkSetupPage
 import com.feldman.ha.ui.pages.DashboardSettingsPage
+import com.feldman.ha.ui.pages.DeviceDetailsPage
+import com.feldman.ha.ui.pages.HistoryExplorerMode
+import com.feldman.ha.ui.pages.HistoryExplorerPage
+import com.feldman.ha.ui.pages.HistoryTargetPickerSheet
 import com.feldman.ha.ui.pages.PhoneSettingsPage
+import com.feldman.ha.ui.pages.PhoneAlarmsSheet
 import com.feldman.ha.ui.pages.SettingsPage
 import com.feldman.ha.ui.pages.ScreensaverSettingsPage
 import com.feldman.ha.ui.pages.AppearancePage
 import com.feldman.ha.ui.pages.HomePage
+import com.feldman.ha.ui.cards.FactoryEntityStateSheetContent
+import com.feldman.ha.ui.pages.factorySpecForEntity
 import com.feldman.ha.R
 import com.feldman.ha.ui.pages.CustomFeatureDetailPage
-import com.feldman.motion.navigation.PaneType
+import com.feldman.motion.MotionPaneType as PaneType
+import com.feldman.motion.MotionBottomSheetBackdropScope
+import com.feldman.motion.MotionBottomSheetEffects
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.parcelize.Parcelize
@@ -35,6 +45,12 @@ sealed class AppDest : Dest {
     @NavEdge(to = Grid::class, label = "bottom bar: cameras")
     @NavEdge(to = Detail::class, label = "open Frigate camera")
     @NavEdge(to = HACamera::class, label = "open Home Assistant camera")
+    @NavEdge(to = DeviceDetails::class, label = "open device details")
+    @NavEdge(to = EntitySheet::class, label = "open entity controls")
+    @NavEdge(to = History::class, label = "open history")
+    @NavEdge(to = Logbook::class, label = "open logbook")
+    @NavEdge(to = HistoryTargetPicker::class, label = "edit history targets")
+    @NavEdge(to = PhoneAlarms::class, label = "manage phone alarms")
     @NavEdge(to = Settings::class, label = "settings")
     @Serializable
     @Parcelize
@@ -72,6 +88,8 @@ sealed class AppDest : Dest {
                 configEntityId = state.configEntityId,
                 onConfigEntityIdChange = state.onConfigEntityIdChange,
                 onShowSettings = state.onShowSettings,
+                dashboardFullscreen = state.dashboardFullscreen,
+                onDashboardFullscreenChange = state.onDashboardFullscreenChange,
                 isCameraOpen = false,
                 loadFailed = state.loadFailed,
                 refreshCountdown = state.refreshCountdown,
@@ -86,11 +104,173 @@ sealed class AppDest : Dest {
                 showExpressiveSurface = state.showExpressiveDashboardSurface,
                 externalSheetEntityId = state.externalSheetEntityId,
                 externalSheetRequestId = state.externalSheetRequestId,
+                onExternalSheetOpened = state.onExternalSheetOpened,
                 showTopBar = state.showDashboardTopBar,
                 showPageTabs = state.showDashboardPageTabs,
                 inlineCardSettings = state.inlineCardSettings,
                 onBackgroundTap = state.onDashboardBackgroundTap,
             )
+        }
+    }
+
+    @Serializable
+    @Parcelize
+    data class EntitySheet(val entityId: String) : AppDest() {
+        @IgnoredOnParcel @Transient override val label = "Entity controls"
+        @IgnoredOnParcel @Transient override val filledIcon = 0
+        @IgnoredOnParcel @Transient override val outlineIcon = 0
+        @IgnoredOnParcel @Transient override val showNavigation = false
+        @IgnoredOnParcel @Transient override val pane = PaneType.BOTTOM_SHEET
+        @IgnoredOnParcel @Transient override val parent: AppDest = Dashboard()
+        @IgnoredOnParcel @Transient override val bottomSheetEffects = MotionBottomSheetEffects(
+            blurBackground = true,
+            darkenBackground = true,
+            backdropScope = MotionBottomSheetBackdropScope.FULL_SCREEN
+        )
+
+        @NavDestination(route = EntitySheet::class)
+        @Composable
+        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+            val state = LocalAppState.current
+            val entity = state.all.firstOrNull { it.entity_id == entityId }
+            val spec = entity?.let { factorySpecForEntity(it, state.configs[it.entity_id]) }
+            if (entity != null && spec != null) {
+                FactoryEntityStateSheetContent(
+                    entity = entity,
+                    spec = spec,
+                    api = state.api,
+                    names = state.names,
+                    configs = state.configs,
+                    allEntities = state.all,
+                    onUpdated = state.onRefreshEntities,
+                    onOpenDetails = { onNavigate(DeviceDetails(entityId)) },
+                    onOpenHistory = { onNavigate(History(entityId)) },
+                    onOpenLogbook = { onNavigate(Logbook(entityId)) }
+                )
+            }
+        }
+    }
+
+    @Serializable
+    @Parcelize
+    data class DeviceDetails(val entityId: String) : AppDest() {
+        @IgnoredOnParcel
+        @Transient
+        override val label = "Device details"
+        @IgnoredOnParcel
+        @Transient
+        override val filledIcon = 0
+        @IgnoredOnParcel
+        @Transient
+        override val outlineIcon = 0
+        @IgnoredOnParcel
+        @Transient
+        override val showNavigation = false
+        @IgnoredOnParcel
+        @Transient
+        override val parent = Dashboard()
+
+        @NavDestination(route = DeviceDetails::class)
+        @Composable
+        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+            DeviceDetailsPage(
+                entityId = entityId,
+                appState = LocalAppState.current,
+                onNavigate = onNavigate,
+                onBack = onBack
+            )
+        }
+    }
+
+    @Serializable
+    @Parcelize
+    data class History(val initialEntityId: String) : AppDest() {
+        @IgnoredOnParcel @Transient override val label = "History"
+        @IgnoredOnParcel @Transient override val filledIcon = 0
+        @IgnoredOnParcel @Transient override val outlineIcon = 0
+        @IgnoredOnParcel @Transient override val showNavigation = false
+        @IgnoredOnParcel @Transient override val parent = Dashboard()
+
+        @NavDestination(route = History::class)
+        @Composable
+        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+            HistoryExplorerPage(
+                mode = HistoryExplorerMode.HISTORY,
+                initialEntityId = initialEntityId,
+                appState = LocalAppState.current,
+                onOpenTargets = { onNavigate(HistoryTargetPicker(mode = "HISTORY", initialEntityId)) },
+                onBack = onBack
+            )
+        }
+    }
+
+    @Serializable
+    @Parcelize
+    data class Logbook(val initialEntityId: String) : AppDest() {
+        @IgnoredOnParcel @Transient override val label = "Logbook"
+        @IgnoredOnParcel @Transient override val filledIcon = 0
+        @IgnoredOnParcel @Transient override val outlineIcon = 0
+        @IgnoredOnParcel @Transient override val showNavigation = false
+        @IgnoredOnParcel @Transient override val parent = Dashboard()
+
+        @NavDestination(route = Logbook::class)
+        @Composable
+        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+            HistoryExplorerPage(
+                mode = HistoryExplorerMode.LOGBOOK,
+                initialEntityId = initialEntityId,
+                appState = LocalAppState.current,
+                onOpenTargets = { onNavigate(HistoryTargetPicker(mode = "LOGBOOK", initialEntityId)) },
+                onBack = onBack
+            )
+        }
+    }
+
+    @Serializable
+    @Parcelize
+    data class HistoryTargetPicker(val mode: String, val initialEntityId: String) : AppDest() {
+        @IgnoredOnParcel @Transient override val label = "Choose targets"
+        @IgnoredOnParcel @Transient override val filledIcon = 0
+        @IgnoredOnParcel @Transient override val outlineIcon = 0
+        @IgnoredOnParcel @Transient override val showNavigation = false
+        @IgnoredOnParcel @Transient override val pane = PaneType.BOTTOM_SHEET
+        @IgnoredOnParcel @Transient override val parent: AppDest =
+            if (mode == "LOGBOOK") Logbook(initialEntityId) else History(initialEntityId)
+        @IgnoredOnParcel @Transient override val bottomSheetEffects = MotionBottomSheetEffects(
+            backdropScope = MotionBottomSheetBackdropScope.FULL_SCREEN
+        )
+
+        @NavDestination(route = HistoryTargetPicker::class)
+        @Composable
+        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+            HistoryTargetPickerSheet(
+                mode = if (mode == "LOGBOOK") HistoryExplorerMode.LOGBOOK else HistoryExplorerMode.HISTORY,
+                initialEntityId = initialEntityId,
+                appState = LocalAppState.current,
+                onClose = onBack
+            )
+        }
+    }
+
+    @Serializable
+    @Parcelize
+    data class PhoneAlarms(val editNextOnOpen: Boolean = false) : AppDest() {
+        @IgnoredOnParcel @Transient override val label = "Alarms"
+        @IgnoredOnParcel @Transient override val filledIcon = 0
+        @IgnoredOnParcel @Transient override val outlineIcon = 0
+        @IgnoredOnParcel @Transient override val showNavigation = false
+        @IgnoredOnParcel @Transient override val pane = PaneType.BOTTOM_SHEET
+        @IgnoredOnParcel @Transient override val parent: AppDest = Dashboard()
+        @IgnoredOnParcel @Transient override val bottomSheetEffects = MotionBottomSheetEffects(
+            blurBackground = true,
+            darkenBackground = true,
+            backdropScope = MotionBottomSheetBackdropScope.FULL_SCREEN
+        )
+
+        @NavDestination(route = PhoneAlarms::class)
+        @Composable
+        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+            PhoneAlarmsSheet(editNextOnOpen = editNextOnOpen, onDismiss = onBack)
         }
     }
 
@@ -182,6 +362,7 @@ sealed class AppDest : Dest {
         @NavEdge(to = ScreensaverSettings::class, label = "screensaver")
         @NavEdge(to = CameraSettings::class, label = "cameras")
         @NavEdge(to = PhoneSettings::class, label = "phone")
+        @NavEdge(to = BroadlinkSetup::class, label = "IR and RF remotes")
         @Composable
         override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
             val state = LocalAppState.current
@@ -192,8 +373,25 @@ sealed class AppDest : Dest {
                 onOpenDashboard = { onNavigate(DashboardSettings) },
                 onOpenScreensaver = { onNavigate(ScreensaverSettings) },
                 onOpenCameras = { onNavigate(CameraSettings) },
-                onOpenPhone = { onNavigate(PhoneSettings) }
+                onOpenPhone = { onNavigate(PhoneSettings) },
+                onOpenBroadlink = { onNavigate(BroadlinkSetup) }
             )
+        }
+    }
+
+    @Serializable
+    @Parcelize
+    data object BroadlinkSetup : AppDest() {
+        @IgnoredOnParcel @Transient override val label = "IR & RF remotes"
+        @IgnoredOnParcel @Transient override val filledIcon = 0
+        @IgnoredOnParcel @Transient override val outlineIcon = 0
+        @IgnoredOnParcel @Transient override val showNavigation = false
+        @IgnoredOnParcel @Transient override val parent = Settings
+
+        @NavDestination(route = BroadlinkSetup::class)
+        @Composable
+        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+            BroadlinkSetupPage(appState = LocalAppState.current, onBack = onBack)
         }
     }
 

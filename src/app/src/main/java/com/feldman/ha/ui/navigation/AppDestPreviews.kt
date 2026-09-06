@@ -16,8 +16,8 @@ import com.feldman.ha.api.FrigateRecordingHour
 import com.feldman.ha.api.HomeAssistantApi
 import com.feldman.ha.api.HomeAssistantOAuthSession
 import com.feldman.ha.data.HAEntity
-import com.feldman.motion.navigation.Dest
-import com.feldman.motion.navigation.Navigator
+import com.feldman.motion.MotionDest as Dest
+import com.feldman.motion.MotionNavigator as Navigator
 import com.github.skydoves.navgraph.annotations.NavPreview
 import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -74,7 +74,7 @@ internal fun HACameraDestinationPreview() {
 @Preview(name = "Custom feature detail", device = PreviewDevice, showBackground = true)
 @Composable
 internal fun CustomFeatureDetailDestinationPreview() {
-    com.feldman.motion.AppTheme {
+    com.feldman.motion.MotionTheme {
         CustomFeatureDetailPreviewContent(
             title = "Edit Custom Feature",
             label = "Evening scene",
@@ -135,7 +135,7 @@ private fun RealDestinationPreview(dest: AppDest) {
         )
     }
 
-    com.feldman.motion.AppTheme {
+    com.feldman.motion.MotionTheme {
         CompositionLocalProvider(
             LocalAppState provides appState,
             LocalCameraGridPreviewConfig provides cameraGridConfig,
@@ -244,6 +244,15 @@ private class PreviewHomeAssistantApi(
     override suspend fun getStates(): List<HAEntity> = entities
     override suspend fun getState(entityId: String): HAEntity =
         entities.firstOrNull { it.entity_id == entityId } ?: HAEntity(entityId, "unknown", emptyMap())
+
+    override suspend fun getHistory(
+        startTime: String,
+        entityId: String,
+        significantChangesOnly: Boolean,
+        endTime: String?
+    ): List<List<com.feldman.ha.data.HAHistoryState>> = emptyList()
+    override suspend fun getLogbook(startTime: String, entityId: String, endTime: String?) =
+        emptyList<com.feldman.ha.data.HALogbookEntry>()
 
     override suspend fun getServices(): List<Map<String, Any>> =
         listOf(

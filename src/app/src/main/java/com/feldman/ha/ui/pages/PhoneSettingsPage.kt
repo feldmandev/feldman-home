@@ -34,6 +34,7 @@ import com.feldman.ha.mobile.MobileSensorDefinition
 import com.feldman.motion.MotionButton
 import com.feldman.motion.MotionButtonState
 import com.feldman.motion.SettingsScaffold
+import com.feldman.motion.isDarkTheme
 import com.feldman.motion.rememberSymbolPainter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -137,7 +138,13 @@ fun PhoneSettingsPage(onBack: () -> Unit) {
     SettingsScaffold(
         title = "Phone",
         scaffoldModifier = Modifier.fillMaxSize(),
-        topBar = { SettingsTopBar("Phone", onBack) }
+        topBar = {
+            SettingsTopBar(
+                title = "Phone",
+                onBack = onBack,
+                chromeColor = SettingsCategoryColor.DEVICE.container(isDarkTheme())
+            )
+        }
     ) {
         title("Mobile app")
         section {

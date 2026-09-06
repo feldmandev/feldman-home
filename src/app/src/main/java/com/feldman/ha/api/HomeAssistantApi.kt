@@ -2,10 +2,13 @@ package com.feldman.ha.api
 
 import android.util.Log
 import com.feldman.ha.data.HAEntity
+import com.feldman.ha.data.HAHistoryState
+import com.feldman.ha.data.HALogbookEntry
 import com.feldman.ha.widgets.WidgetNetworkGate
 import kotlinx.coroutines.runBlocking
 import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.OkHttpClient
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -14,12 +17,16 @@ import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Query
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+data class BroadlinkLearnResponse(val code: String)
 
 interface HomeAssistantApi {
     @GET("states")
@@ -30,6 +37,21 @@ interface HomeAssistantApi {
     suspend fun getState(
         @Path("entity_id") entityId: String
     ): HAEntity
+
+    @GET("history/period/{start_time}")
+    suspend fun getHistory(
+        @Path("start_time") startTime: String,
+        @Query("filter_entity_id") entityId: String,
+        @Query("significant_changes_only") significantChangesOnly: Boolean = false,
+        @Query("end_time") endTime: String? = null
+    ): List<List<HAHistoryState>>
+
+    @GET("logbook/{start_time}")
+    suspend fun getLogbook(
+        @Path("start_time") startTime: String,
+        @Query("entity") entityId: String,
+        @Query("end_time") endTime: String? = null
+    ): List<HALogbookEntry>
 
     @GET("services")
     suspend fun getServices(): List<Map<String, Any>>
@@ -46,6 +68,12 @@ interface HomeAssistantApi {
     suspend fun renderTemplate(
         @Body body: Map<String, @JvmSuppressWildcards Any>
     ): ResponseBody
+
+    suspend fun learnBroadlink(
+        entityId: String,
+        signalType: String
+    ): BroadlinkLearnResponse =
+        throw UnsupportedOperationException("Broadlink learning is unavailable")
 }
 
 private interface AuthorizedHomeAssistantApi {
@@ -60,6 +88,23 @@ private interface AuthorizedHomeAssistantApi {
         @Header("Authorization") authorization: String,
         @Path("entity_id") entityId: String
     ): HAEntity
+
+    @GET("history/period/{start_time}")
+    suspend fun getHistory(
+        @Header("Authorization") authorization: String,
+        @Path("start_time") startTime: String,
+        @Query("filter_entity_id") entityId: String,
+        @Query("significant_changes_only") significantChangesOnly: Boolean = false,
+        @Query("end_time") endTime: String? = null
+    ): List<List<HAHistoryState>>
+
+    @GET("logbook/{start_time}")
+    suspend fun getLogbook(
+        @Header("Authorization") authorization: String,
+        @Path("start_time") startTime: String,
+        @Query("entity") entityId: String,
+        @Query("end_time") endTime: String? = null
+    ): List<HALogbookEntry>
 
     @GET("services")
     suspend fun getServices(@Header("Authorization") authorization: String): List<Map<String, Any>>
@@ -77,6 +122,12 @@ private interface AuthorizedHomeAssistantApi {
         @Header("Authorization") authorization: String,
         @Body body: Map<String, @JvmSuppressWildcards Any>
     ): ResponseBody
+
+    @POST("feldman_proxy/broadlink/learn")
+    suspend fun learnBroadlink(
+        @Header("Authorization") authorization: String,
+        @Body body: Map<String, @JvmSuppressWildcards Any>
+    ): BroadlinkLearnResponse
 }
 
 
@@ -304,6 +355,21 @@ private class RealHomeAssistantApi(
             delegate.getState(authorization(), entityId)
         }
 
+    override suspend fun getHistory(
+        startTime: String,
+        entityId: String,
+        significantChangesOnly: Boolean,
+        endTime: String?
+    ): List<List<HAHistoryState>> =
+        execute("GET", "${apiUrl}history/period/$startTime?filter_entity_id=$entityId") {
+            delegate.getHistory(authorization(), startTime, entityId, significantChangesOnly, endTime)
+        }
+
+    override suspend fun getLogbook(startTime: String, entityId: String, endTime: String?): List<HALogbookEntry> =
+        execute("GET", "${apiUrl}logbook/$startTime?entity=$entityId") {
+            delegate.getLogbook(authorization(), startTime, entityId, endTime)
+        }
+
     override suspend fun getServices(): List<Map<String, Any>> =
         execute("GET", "${apiUrl}services") {
             delegate.getServices(authorization())
@@ -322,6 +388,16 @@ private class RealHomeAssistantApi(
         execute("POST", "${apiUrl}template", requestBody = body) {
             delegate.renderTemplate(authorization(), body)
         }
+
+    override suspend fun learnBroadlink(
+        entityId: String,
+        signalType: String
+    ): BroadlinkLearnResponse {
+        val body = mapOf("entity_id" to entityId, "signal_type" to signalType)
+        return execute("POST", "${apiUrl}feldman_proxy/broadlink/learn", requestBody = body) {
+            delegate.learnBroadlink(authorization(), body)
+        }
+    }
 
     private suspend fun <T> execute(
         method: String,
@@ -387,6 +463,15 @@ private val demoApi = object : HomeAssistantApi {
     override suspend fun getState(entityId: String): HAEntity =
         entities.firstOrNull { it.entity_id == entityId } ?: demoLivingRoomAC
 
+    override suspend fun getHistory(
+        startTime: String,
+        entityId: String,
+        significantChangesOnly: Boolean,
+        endTime: String?
+    ): List<List<HAHistoryState>> = emptyList()
+
+    override suspend fun getLogbook(startTime: String, entityId: String, endTime: String?): List<HALogbookEntry> = emptyList()
+
     override suspend fun getServices(): List<Map<String, Any>> =
         listOf(
             mapOf("domain" to "homeassistant", "services" to mapOf("toggle" to emptyMap<String, Any>())),
@@ -450,6 +535,9 @@ private val demoApi = object : HomeAssistantApi {
     }
 
     override suspend fun renderTemplate(body: Map<String, Any>): ResponseBody = "".toResponseBody(null)
+
+    override suspend fun learnBroadlink(entityId: String, signalType: String) =
+        BroadlinkLearnResponse("JgACAAEBDQU=")
 }
 
 /* ===================================================== */
@@ -491,6 +579,9 @@ private fun provideRealHAApi(
     return try {
         val delegate = Retrofit.Builder()
             .baseUrl(apiUrl)
+            // Broadlink RF learning can spend up to 30 seconds sweeping and another 30 seconds
+            // capturing. Keep the REST action alive for the complete guided recording step.
+            .client(OkHttpClient.Builder().readTimeout(75, TimeUnit.SECONDS).build())
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(AuthorizedHomeAssistantApi::class.java)

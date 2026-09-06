@@ -27,3 +27,10 @@ keystore.properties
 # Logs and generated diagnostics
 *.log
 hs_err_pid*
+
+# Large local-only artifacts. demo-video alone is ~22 GB across 22k files; a bare
+# `git add -A` tries to stage all of it and wedges the repo.
+/demo-video/
+/.idea/
+/app-release.apk
+/widget-*.png

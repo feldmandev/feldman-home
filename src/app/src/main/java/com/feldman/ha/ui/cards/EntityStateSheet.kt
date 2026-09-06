@@ -32,7 +32,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,8 +51,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -73,9 +77,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -96,6 +103,8 @@ import androidx.compose.ui.zIndex
 import com.feldman.ha.R
 import com.feldman.ha.api.HomeAssistantApi
 import com.feldman.ha.data.HAEntity
+import com.feldman.ha.data.HAHistoryState
+import com.feldman.ha.data.HALogbookEntry
 import com.feldman.ha.ui.navigation.LocalAppState
 import com.feldman.ha.widgets.CardStyle
 import com.feldman.ha.widgets.PickerOptionSpec
@@ -114,16 +123,26 @@ import com.feldman.ha.widgets.WidgetSpec
 import com.feldman.ha.widgets.mergePickerOptions
 import com.feldman.ha.widgets.pickerOptionMatches
 import com.feldman.motion.DropdownSettingsItem
+import com.feldman.motion.ItemPosition
+import com.feldman.motion.MotionCard
 import com.feldman.motion.MotionButton
 import com.feldman.motion.MotionButtonState
 import com.feldman.motion.MotionLevel
 import com.feldman.motion.SymbolAxes
-import com.feldman.motion.ThemeRepository
+import com.feldman.motion.MotionThemeRepository
 import com.feldman.motion.rememberSymbolPainter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import androidx.graphics.shapes.toPath
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -152,191 +171,29 @@ private const val THERMOSTAT_BOTTOM_GAP_CENTER_ANGLE = 90.0
 private const val CLIMATE_TEMPERATURE_SEND_DELAY_MS = 450L
 
 @Composable
-fun FactoryEntityStateSheet(
+fun FactoryEntityStateSheetContent(
     entity: HAEntity,
     spec: WidgetSpec,
     api: HomeAssistantApi,
     names: Map<String, String>,
     configs: Map<String, Map<String, Any>>,
     allEntities: List<HAEntity>,
-    // The tapped card's coordinates + the tap position inside it. Translated into this
-    // overlay's space with localPositionOf, which survives any host transform (the Clock
-    // screensaver visually rotates the whole UI, where raw root-offset deltas break).
-    originCoords: LayoutCoordinates?,
-    originLocal: Offset,
-    slideProgress: Float,
-    scrimProgress: Float,
     onUpdated: () -> Unit,
-    onDismiss: () -> Unit
+    onOpenDetails: (() -> Unit)? = null,
+    onOpenHistory: (() -> Unit)? = null,
+    onOpenLogbook: (() -> Unit)? = null
 ) {
-    val density = LocalDensity.current
-    var sheetHeightPx by remember { mutableStateOf(0f) }
-    val fallbackSheetHeightPx = with(density) { 720.dp.toPx() }
-    // Drag-to-dismiss on the sheet handle: tracked as an extra downward offset on top of
-    // the dashboard-owned slide animation.
-    val dragOffset = remember { Animatable(0f) }
-    val dragScope = rememberCoroutineScope()
-
-    // slideProgress drives the panel (fast); scrimProgress drives the background ripple
-    // (slower) — both owned by the dashboard so the two move on independent timelines.
-    val hidden = 1f - slideProgress
-    val scrim = scrimProgress.coerceIn(0f, 1f)
-    val scrimColor = MaterialTheme.colorScheme.scrim
-    // This overlay's coordinates, to translate the tap point into local space for the
-    // ripple center and the side-panel anchoring.
-    var overlayCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val tapInOverlay = run {
-        val oc = overlayCoords
-        val sc = originCoords
-        if (oc != null && oc.isAttached && sc != null && sc.isAttached) {
-            runCatching { oc.localPositionOf(sc, originLocal) }.getOrDefault(Offset.Unspecified)
-        } else {
-            Offset.Unspecified
-        }
-    }
-
-    BackHandler(onBack = onDismiss)
-
     BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(40f)
-            .onGloballyPositioned { overlayCoords = it }
-            .drawBehind {
-                if (scrim <= 0f) return@drawBehind
-                val center = if (tapInOverlay.isSpecified) {
-                    tapInOverlay
-                } else {
-                    Offset(size.width / 2f, size.height / 2f)
-                }
-                // Overshoot the radius so the feathered rim (beyond SCRIM_SOLID_FRACTION)
-                // ends up off-screen at full progress: the solid core then covers the whole
-                // screen and the gradient edge is no longer visible once fully open.
-                val radius = maxDistanceToCorner(center, size) / SCRIM_SOLID_FRACTION * scrim
-                if (radius <= 0f) return@drawBehind
-                val maxAlpha = 0.55f * scrim
-                // Soft-edged radial gradient: solid through the core, feathering out to
-                // transparent at the rim, so the darkening sweeps in instead of snapping.
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0f to scrimColor.copy(alpha = maxAlpha),
-                            SCRIM_SOLID_FRACTION to scrimColor.copy(alpha = maxAlpha),
-                            1f to Color.Transparent
-                        ),
-                        center = center,
-                        radius = radius
-                    ),
-                    radius = radius,
-                    center = center
-                )
-            }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss
-        ),
-        contentAlignment = Alignment.BottomCenter
+        modifier = Modifier.fillMaxWidth()
     ) {
-        // Portrait: the classic full-width bottom sheet, capped so a scrim strip always
-        // stays visible and tappable above it (the Clock screensaver has no back gesture).
-        // Landscape/tablet: a side panel instead — at most 440dp / half the screen wide,
-        // allowed to reach almost the top, anchored to the screen side that was tapped.
         val isWide = this@BoxWithConstraints.maxWidth > this@BoxWithConstraints.maxHeight
-        // This overlay is not inside the scaffold's inset padding, so keep the panel out of
-        // the system bars itself: below the status bar on top, off the side cutout/gesture
-        // areas horizontally (the content already handles the bottom bar).
-        val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
-        val sheetMaxHeight = if (isWide) {
-            this@BoxWithConstraints.maxHeight - safeInsets.calculateTopPadding() - 24.dp
-        } else {
-            minOf(720.dp, this@BoxWithConstraints.maxHeight - safeInsets.calculateTopPadding() - 72.dp)
-        }
-        // On wide-enough landscape screens the panel grows to ~2/3 of the width so sheet
-        // content (e.g. climate) can lay out in two columns; narrow landscape keeps the
-        // compact panel.
         val twoColumnSheet = isWide && this@BoxWithConstraints.maxWidth >= 840.dp
-        val sheetWidth = if (twoColumnSheet) {
-            minOf(this@BoxWithConstraints.maxWidth * 2 / 3, 760.dp)
-        } else {
-            minOf(440.dp, this@BoxWithConstraints.maxWidth / 2)
-        }
-        // Wide layouts anchor the panel to the start side — away from the standby's exit
-        // (X) control, which lives at the top end.
-        val panelAlignment = if (isWide) Alignment.BottomStart else Alignment.BottomCenter
-        Surface(
-            modifier = Modifier
-                .align(panelAlignment)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                .then(if (isWide) Modifier.width(sheetWidth) else Modifier.fillMaxWidth())
-                .heightIn(max = sheetMaxHeight)
-                .onGloballyPositioned { sheetHeightPx = it.size.height.toFloat() }
-                .offset {
-                    val travel = if (sheetHeightPx > 0f) sheetHeightPx else fallbackSheetHeightPx
-                    IntOffset(0, (travel * hidden + dragOffset.value).roundToInt())
-                }
-                .graphicsLayer {
-                    alpha = (1f - 0.08f * hidden).coerceIn(0f, 1f)
-                }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                ),
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp
-        ) {
-            // The sheet sits on its own solid surface: card-surface overrides (the Clock
-            // standby's faint gray/outline card look) must not restyle the rows in here.
-            CompositionLocalProvider(LocalCardSurfaceOverride provides null) {
+        CompositionLocalProvider(LocalCardSurfaceOverride provides null) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                    .padding(horizontal = 18.dp, vertical = 8.dp)
             ) {
-                // The drag handle really drags: pull the sheet down past a third of its
-                // height (or fling it) to dismiss, otherwise it springs back.
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pointerInput(Unit) {
-                            detectVerticalDragGestures(
-                                onVerticalDrag = { change, dy ->
-                                    change.consume()
-                                    dragScope.launch {
-                                        dragOffset.snapTo((dragOffset.value + dy).coerceAtLeast(0f))
-                                    }
-                                },
-                                onDragEnd = {
-                                    val travel = if (sheetHeightPx > 0f) sheetHeightPx else fallbackSheetHeightPx
-                                    if (dragOffset.value > travel * 0.3f) {
-                                        onDismiss()
-                                        dragScope.launch { dragOffset.animateTo(travel, tween(220)) }
-                                    } else {
-                                        dragScope.launch {
-                                            dragOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
-                                        }
-                                    }
-                                },
-                                onDragCancel = {
-                                    dragScope.launch { dragOffset.animateTo(0f) }
-                                }
-                            )
-                        }
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(40.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f))
-                    )
-                }
-
                 val title = names[entity.entity_id]
                     ?: entity.attributes["friendly_name"]?.toString()
                     ?: entity.entity_id
@@ -348,46 +205,42 @@ fun FactoryEntityStateSheet(
 
                 Spacer(Modifier.height(10.dp))
 
-                val sheetSpec = spec.sheet
-                when {
-                    sheetSpec != null -> FactorySheetContent(
-                        entity = entity,
-                        spec = spec,
-                        sheet = sheetSpec,
-                        twoColumn = twoColumnSheet,
-                        api = api,
-                        names = names,
-                        configs = configs,
-                        allEntities = allEntities,
-                        onUpdated = onUpdated
-                    )
-                    else -> GenericEntityStateContent(
-                        entity = entity,
-                        spec = spec,
-                        api = api,
-                        names = names,
-                        configs = configs,
-                        allEntities = allEntities,
-                        onUpdated = onUpdated
-                    )
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    val sheetSpec = spec.sheet
+                    when {
+                        sheetSpec != null -> FactorySheetContent(
+                            entity = entity,
+                            spec = spec,
+                            sheet = sheetSpec,
+                            twoColumn = twoColumnSheet,
+                            api = api,
+                            names = names,
+                            configs = configs,
+                            allEntities = allEntities,
+                            onUpdated = onUpdated,
+                            showHistory = entity.isSensorEntity(),
+                            onOpenDetails = onOpenDetails,
+                            onOpenHistory = onOpenHistory,
+                            onOpenLogbook = onOpenLogbook
+                        )
+                        else -> GenericEntityStateContent(
+                            entity = entity,
+                            spec = spec,
+                            api = api,
+                            names = names,
+                            configs = configs,
+                            allEntities = allEntities,
+                            onUpdated = onUpdated,
+                            showHistory = entity.isSensorEntity(),
+                            onOpenDetails = onOpenDetails,
+                            onOpenHistory = onOpenHistory,
+                            onOpenLogbook = onOpenLogbook
+                        )
+                    }
                 }
-            }
             }
         }
     }
-}
-
-/** Fraction of the scrim circle that stays fully opaque before feathering to transparent.
- *  The radius is scaled by 1/this so the solid core reaches every screen corner at full
- *  progress, pushing the gradient rim off-screen so it's invisible once fully open. */
-private const val SCRIM_SOLID_FRACTION = 0.7f
-
-/** Largest distance from [center] to any corner of [size] — the distance the solid core
- *  of the scrim must reach to fully cover the screen during the reveal. */
-private fun maxDistanceToCorner(center: Offset, size: Size): Float {
-    val dx = max(center.x, size.width - center.x)
-    val dy = max(center.y, size.height - center.y)
-    return sqrt(dx * dx + dy * dy)
 }
 
 @Composable
@@ -398,16 +251,12 @@ private fun EntitySheetHeader(
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min),
-        verticalAlignment = Alignment.Top
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         SheetHeaderIcon(
             spec = spec,
-            modifier = Modifier
-                .fillMaxHeight()
-                .aspectRatio(1f)
+            modifier = Modifier.size(52.dp)
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -469,7 +318,13 @@ private fun FactorySheetContent(
     names: Map<String, String>,
     configs: Map<String, Map<String, Any>>,
     allEntities: List<HAEntity>,
-    onUpdated: () -> Unit
+    onUpdated: () -> Unit,
+    showHistory: Boolean,
+    showEntityInformation: Boolean = false,
+    onOpenDetails: (() -> Unit)? = null,
+    onOpenHistory: (() -> Unit)? = null,
+    onOpenLogbook: (() -> Unit)? = null,
+    scrollable: Boolean = true
 ) {
     val appState = LocalAppState.current
     val scheme = MaterialTheme.colorScheme
@@ -586,20 +441,28 @@ private fun FactorySheetContent(
     val renderButtons: @Composable (SheetButtonsSpec) -> Unit = { block ->
         val visible = block.buttons.filter { evaluateSupported(it.supportedIf, entity) }
         if (visible.isNotEmpty()) {
+            val buttonState = MotionButtonState(
+                backgroundColor = scheme.primary,
+                contentColor = scheme.onPrimary,
+                cornerRadius = 100f,
+                outlineWidth = 0.dp
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 visible.forEach { button ->
-                    androidx.compose.material3.FilledTonalButton(
+                    MotionButton(
+                        text = button.label,
+                        icon = button.icon,
                         onClick = { fireAction(button.actionKey, null) { it } },
                         modifier = Modifier.weight(1f).height(56.dp),
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Icon(rememberSymbolPainter(button.icon), null, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(button.label, maxLines = 1)
-                    }
+                        height = 56.dp,
+                        fontSize = 17.sp,
+                        iconSize = 22.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        defaultState = buttonState
+                    )
                 }
             }
         }
@@ -607,25 +470,19 @@ private fun FactorySheetContent(
 
     val renderCardRows: @Composable () -> Unit = {
         val scope = rememberCoroutineScope()
-        Card(
+        FactoryCard(
+            entity = entity,
+            spec = spec,
+            api = api,
+            scope = scope,
+            names = names,
+            configs = configs,
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(CARD_CORNER_RADIUS),
-            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-        ) {
-            FactoryCard(
-                entity = entity,
-                spec = spec,
-                api = api,
-                scope = scope,
-                names = names,
-                configs = configs,
-                modifier = Modifier.fillMaxWidth(),
-                allEntities = allEntities,
-                onUpdated = onUpdated,
-                isEdit = false
-            )
-        }
+            allEntities = allEntities,
+            onUpdated = onUpdated,
+            isEdit = false,
+            rowsOnly = true
+        )
     }
 
     if (twoColumn && heroBlocks.isNotEmpty()) {
@@ -633,7 +490,7 @@ private fun FactorySheetContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -659,13 +516,16 @@ private fun FactorySheetContent(
                     Spacer(Modifier.height(16.dp))
                     renderCardRows()
                 }
+                if (showHistory) EntityHistoryGraph(entity = entity, api = api, onShowHistory = onOpenHistory, onShowLogbook = onOpenLogbook)
+                if (showEntityInformation) EntityInformationCard(entity)
+                onOpenDetails?.let { EntityMoreDetailsButton(it) }
             }
         }
     } else {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             dataBlocks.forEach { renderData(it) }
@@ -685,6 +545,9 @@ private fun FactorySheetContent(
                 Spacer(Modifier.height(18.dp))
                 renderCardRows()
             }
+            if (showHistory) EntityHistoryGraph(entity = entity, api = api, onShowHistory = onOpenHistory, onShowLogbook = onOpenLogbook)
+            if (showEntityInformation) EntityInformationCard(entity)
+            onOpenDetails?.let { EntityMoreDetailsButton(it) }
         }
     }
 }
@@ -745,14 +608,19 @@ private fun SheetHero(
         )
         SheetHeroKind.SLIDER -> {
             val scheme = MaterialTheme.colorScheme
-            Column(
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(28.dp),
+                color = scheme.surfaceContainerHigh
+            ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 val display = if (block.sendAsPercentOfRange || block.displayAsPercentOfRange) {
                     "${(((target - min) / (max - min)) * 100).roundToInt()}%"
                 } else {
-                    "${formatTemperature(target)} $unit".trim()
+                    "${formatTemperature(target, step)} $unit".trim()
                 }
                 Text(
                     text = display,
@@ -767,6 +635,14 @@ private fun SheetHero(
                     valueRange = min.toFloat()..max.toFloat(),
                     modifier = Modifier.fillMaxWidth()
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(formatTemperature(min, step), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    Text(formatTemperature(max, step), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                }
+            }
             }
         }
     }
@@ -990,7 +866,7 @@ private fun ThermostatDial(
             )
             Row(verticalAlignment = Alignment.Top) {
                 Text(
-                    text = formatTemperature(targetTemperature),
+                    text = formatTemperature(targetTemperature, step),
                     style = MaterialTheme.typography.displayLarge.copy(
                         fontFamily = thermostatTemperatureFont,
                         fontSize = 58.sp,
@@ -1088,7 +964,7 @@ private fun ClimateDropdownSection(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val themeRepository = remember(context) { ThemeRepository(context) }
+    val themeRepository = remember(context) { MotionThemeRepository(context) }
     val motionLevel by themeRepository.motionLevel.collectAsState(initial = MotionLevel.MEDIUM)
     val effectiveOptions = remember(rowId, options, selectedId) {
         if (selectedId.isNullOrBlank() || options.any { pickerOptionMatches(rowId, it.id, selectedId) }) {
@@ -1267,10 +1143,22 @@ private fun GenericEntityStateContent(
     names: Map<String, String>,
     configs: Map<String, Map<String, Any>>,
     allEntities: List<HAEntity>,
-    onUpdated: () -> Unit
+    onUpdated: () -> Unit,
+    showHistory: Boolean,
+    showEntityInformation: Boolean = false,
+    onOpenDetails: (() -> Unit)? = null,
+    onOpenHistory: (() -> Unit)? = null,
+    onOpenLogbook: (() -> Unit)? = null,
+    scrollable: Boolean = true
 ) {
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
     Text(
         text = entity.state.replace("_", " ").replaceFirstChar { it.uppercase() },
         style = MaterialTheme.typography.displaySmall,
@@ -1280,28 +1168,788 @@ private fun GenericEntityStateContent(
         textAlign = TextAlign.Center
     )
     Spacer(Modifier.height(14.dp))
-    Card(
+    if (spec.style == CardStyle.DEFAULT) {
+        FactoryCard(
+            entity = entity,
+            spec = spec,
+            api = api,
+            scope = scope,
+            names = names,
+            configs = configs,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(CARD_CORNER_RADIUS),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            allEntities = allEntities,
+            onUpdated = onUpdated,
+            isEdit = false,
+            rowsOnly = true
+        )
+    }
+    if (showHistory) EntityHistoryGraph(entity = entity, api = api, onShowHistory = onOpenHistory, onShowLogbook = onOpenLogbook)
+    if (showEntityInformation) EntityInformationCard(entity)
+    onOpenDetails?.let { EntityMoreDetailsButton(it) }
+    }
+}
+
+@Composable
+fun FactoryEntityDetailsPageContent(
+    entity: HAEntity,
+    spec: WidgetSpec,
+    api: HomeAssistantApi,
+    names: Map<String, String>,
+    configs: Map<String, Map<String, Any>>,
+    allEntities: List<HAEntity>,
+    twoColumn: Boolean,
+    onUpdated: () -> Unit,
+    onOpenHistory: (() -> Unit)? = null,
+    onOpenLogbook: (() -> Unit)? = null
+) {
+    val title = names[entity.entity_id]
+        ?: entity.attributes["friendly_name"]?.toString()
+        ?: entity.entity_id
+    EntitySheetHeader(
+        spec = spec,
+        title = title,
+        subtitle = entityRoomLabel(entity, title)
+    )
+    Spacer(Modifier.height(16.dp))
+
+    val sheetSpec = spec.sheet
+    if (sheetSpec != null) {
+        FactorySheetContent(
+            entity = entity,
+            spec = spec,
+            sheet = sheetSpec,
+            twoColumn = twoColumn,
+            api = api,
+            names = names,
+            configs = configs,
+            allEntities = allEntities,
+            onUpdated = onUpdated,
+            showHistory = true,
+            showEntityInformation = true,
+            onOpenHistory = onOpenHistory,
+            onOpenLogbook = onOpenLogbook,
+            scrollable = false
+        )
+    } else {
+        GenericEntityStateContent(
+            entity = entity,
+            spec = spec,
+            api = api,
+            names = names,
+            configs = configs,
+            allEntities = allEntities,
+            onUpdated = onUpdated,
+            showHistory = true,
+            showEntityInformation = true,
+            onOpenHistory = onOpenHistory,
+            onOpenLogbook = onOpenLogbook,
+            scrollable = false
+        )
+    }
+}
+
+private fun HAEntity.isSensorEntity(): Boolean =
+    entity_id.substringBefore('.') in setOf("sensor", "binary_sensor")
+
+@Composable
+private fun EntityMoreDetailsButton(onClick: () -> Unit) {
+    Spacer(Modifier.height(18.dp))
+    MotionButton(
+        text = "More details",
+        icon = "open_in_full",
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().height(56.dp),
+        height = 56.dp,
+        fontSize = 17.sp,
+        iconSize = 22.dp
+    )
+}
+
+@Composable
+private fun EntityInformationCard(entity: HAEntity) {
+    val rows = buildList {
+        add("Entity ID" to entity.entity_id)
+        add("State" to entity.state.replace("_", " ").replaceFirstChar { it.uppercase() })
+        entity.last_changed?.toEntityTimeLabel()?.let { add("Last changed" to it) }
+        entity.last_updated?.toEntityTimeLabel()
+            ?.takeIf { entity.last_updated != entity.last_changed }
+            ?.let { add("Last updated" to it) }
+        entity.attributes["device_class"]?.toString()?.takeIf { it.isNotBlank() }
+            ?.let { add("Device class" to it.replace("_", " ").replaceFirstChar(Char::uppercase)) }
+        entity.attributes["unit_of_measurement"]?.toString()?.takeIf { it.isNotBlank() }
+            ?.let { add("Unit" to it) }
+        listOf("area_name", "area", "room").firstNotNullOfOrNull { key ->
+            entity.attributes[key]?.toString()?.takeIf { it.isNotBlank() }
+        }?.let { add("Area" to it) }
+        (entity.attributes["battery_level"] ?: entity.attributes["battery"])
+            ?.toString()?.takeIf { it.isNotBlank() }
+            ?.let { add("Battery" to if (it.endsWith("%")) it else "$it%") }
+    }
+
+    Spacer(Modifier.height(18.dp))
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
-        if (spec.style == CardStyle.DEFAULT) {
-            FactoryCard(
-                entity = entity,
-                spec = spec,
-                api = api,
-                scope = scope,
-                names = names,
-                configs = configs,
-                modifier = Modifier.fillMaxWidth(),
-                allEntities = allEntities,
-                onUpdated = onUpdated,
-                isEdit = false
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+            Text(
+                "Entity information",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
             )
+            Spacer(Modifier.height(8.dp))
+            rows.forEachIndexed { index, (label, value) ->
+                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        label,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        value,
+                        modifier = Modifier.weight(1.4f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.End
+                    )
+                }
+            }
         }
     }
 }
+
+private fun String.toEntityTimeLabel(): String? {
+    val instant = toInstantOrNull() ?: return null
+    return DateTimeFormatter.ofPattern("MMM d, HH:mm")
+        .withZone(ZoneId.systemDefault())
+        .format(instant)
+}
+
+private data class HistoryPoint(val timeMillis: Long, val value: Double)
+private data class HistoryStatePoint(val timeMillis: Long, val state: String)
+private data class HistoryGraphData(
+    val points: List<HistoryPoint> = emptyList(),
+    val statePoints: List<HistoryStatePoint> = emptyList(),
+    val isCategorical: Boolean = false,
+    val periodStart: Long = 0L,
+    val periodEnd: Long = 0L
+)
+
+private data class HistoryStateSegment(val start: Long, val end: Long, val state: String)
+private data class StateTimelineColors(val container: Color, val content: Color)
+private data class EntityLogbookEntry(val entity: HAEntity, val entry: HALogbookEntry)
+
+@Composable
+internal fun EntityHistoryGraph(
+    entity: HAEntity,
+    api: HomeAssistantApi,
+    startTime: Instant? = null,
+    endTime: Instant? = null,
+    showActivity: Boolean = true,
+    onShowHistory: (() -> Unit)? = null,
+    onShowLogbook: (() -> Unit)? = null
+) {
+    val resolvedEnd = remember(startTime, endTime) { endTime ?: Instant.now() }
+    val resolvedStart = remember(startTime, resolvedEnd) {
+        startTime ?: resolvedEnd.minus(Duration.ofHours(24))
+    }
+    var graphData by remember(entity.entity_id, resolvedStart, resolvedEnd) {
+        mutableStateOf<HistoryGraphData?>(null)
+    }
+    var selectedTime by remember(entity.entity_id, resolvedStart, resolvedEnd) {
+        mutableStateOf<Long?>(null)
+    }
+    val valueAttribute = remember(entity.entity_id, entity.state, entity.attributes) {
+        preferredHistoryAttribute(entity)
+    }
+    val unit = when (valueAttribute) {
+        "current_temperature", "temperature" -> entity.attributes["temperature_unit"]?.toString()
+            ?: entity.attributes["unit_of_measurement"]?.toString().orEmpty()
+        else -> entity.attributes["unit_of_measurement"]?.toString().orEmpty()
+    }
+
+    LaunchedEffect(entity.entity_id, valueAttribute, resolvedStart, resolvedEnd) {
+        graphData = runCatching {
+            val history = api.getHistory(
+                startTime = resolvedStart.toString(),
+                entityId = entity.entity_id,
+                significantChangesOnly = false,
+                endTime = resolvedEnd.toString()
+            ).firstOrNull().orEmpty()
+            val numericPoints = history.mapNotNull { state ->
+                val time = state.last_changed?.toInstantOrNull()?.toEpochMilli() ?: return@mapNotNull null
+                val value = historyValue(state, valueAttribute) ?: return@mapNotNull null
+                HistoryPoint(time, value)
+            }.toMutableList()
+            val currentValue = if (valueAttribute == null) {
+                entity.state.toDoubleOrNull()
+            } else {
+                entity.attributes[valueAttribute].asDoubleOrNull()
+            }
+            val includesNow = !resolvedEnd.isBefore(Instant.now().minus(Duration.ofMinutes(1)))
+            if (numericPoints.isNotEmpty() || currentValue != null) {
+                if (includesNow) currentValue?.let { numericPoints += HistoryPoint(resolvedEnd.toEpochMilli(), it) }
+                HistoryGraphData(
+                    points = numericPoints.distinctBy { it.timeMillis }.sortedBy { it.timeMillis },
+                    periodStart = resolvedStart.toEpochMilli(),
+                    periodEnd = resolvedEnd.toEpochMilli()
+                )
+            } else {
+                val statePoints = history.mapNotNullTo(mutableListOf()) { state ->
+                    val time = state.last_changed?.toInstantOrNull()?.toEpochMilli() ?: return@mapNotNullTo null
+                    HistoryStatePoint(time, state.state)
+                }
+                if (history.isNotEmpty() && includesNow) {
+                    statePoints += HistoryStatePoint(resolvedEnd.toEpochMilli(), entity.state)
+                }
+                HistoryGraphData(
+                    statePoints = statePoints.distinctBy { it.timeMillis }.sortedBy { it.timeMillis },
+                    isCategorical = true,
+                    periodStart = resolvedStart.toEpochMilli(),
+                    periodEnd = resolvedEnd.toEpochMilli()
+                )
+            }
+        }.getOrDefault(HistoryGraphData(emptyList()))
+    }
+
+    val scheme = MaterialTheme.colorScheme
+    val data = graphData
+    if (data?.isCategorical == true) {
+        Spacer(Modifier.height(18.dp))
+        EntityStateTimeline(data, onShowMore = onShowHistory)
+        if (showActivity) {
+            Spacer(Modifier.height(12.dp))
+            EntityActivityLogbook(
+                entity = entity,
+                api = api,
+                startTime = resolvedStart,
+                endTime = resolvedEnd,
+                onShowMore = onShowLogbook
+            )
+        }
+        return
+    }
+    val samples = data?.points.orEmpty()
+    val renderedSamples = remember(samples) { smoothHistoryPoints(samples) }
+    val minValue = samples.minOfOrNull { it.value }
+    val maxValue = samples.maxOfOrNull { it.value }
+    val selectedSample = selectedTime?.let { time -> samples.minByOrNull { abs(it.timeMillis - time) } }
+    val latest = (selectedSample ?: samples.lastOrNull())?.value
+    val valueLabel = valueAttribute?.replace("_", " ")?.replaceFirstChar { it.uppercase() } ?: "History"
+    val latestLabel = latest?.let { "${formatTemperature(it)} $unit".trim() }.orEmpty()
+    val minLabel = minValue?.let { "${formatTemperature(it)} $unit".trim() }.orEmpty()
+    val maxLabel = maxValue?.let { "${formatTemperature(it)} $unit".trim() }.orEmpty()
+
+    Spacer(Modifier.height(18.dp))
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = scheme.surfaceContainerHigh
+    ) {
+        Column(Modifier.padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(valueLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        selectedSample?.timeMillis?.toHistoryDateTimeLabel()
+                            ?: historyRangeLabel(resolvedStart, resolvedEnd),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+                if (latestLabel.isNotEmpty()) {
+                    Text(
+                        latestLabel,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.primary
+                    )
+                }
+            }
+            onShowHistory?.let {
+                HistoryShowMoreButton(onClick = it)
+            }
+            Spacer(Modifier.height(12.dp))
+            when {
+                data == null -> Box(
+                    modifier = Modifier.fillMaxWidth().height(112.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
+                }
+                samples.isEmpty() -> Box(
+                    modifier = Modifier.fillMaxWidth().height(112.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "No recorded history",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+                else -> {
+                    Canvas(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(128.dp)
+                            .historyScrubber(data!!.periodStart, data.periodEnd) { selectedTime = it }
+                    ) {
+                        val start = data.periodStart
+                        val duration = (data.periodEnd - start).coerceAtLeast(1L)
+                        val range = (maxValue ?: 0.0) - (minValue ?: 0.0)
+                        repeat(3) { index ->
+                            val y = size.height * index / 2f
+                            drawLine(
+                                color = scheme.outlineVariant.copy(alpha = 0.55f),
+                                start = Offset(0f, y),
+                                end = Offset(size.width, y),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                        }
+                        val path = Path()
+                        var previous: Offset? = null
+                        renderedSamples.forEachIndexed { index, sample ->
+                            val x = ((sample.timeMillis - start).toDouble() / duration * size.width).toFloat()
+                            val normalized = if (range > 0.0) {
+                                (sample.value - (minValue ?: 0.0)) / range
+                            } else {
+                                0.5
+                            }
+                            val y = (size.height - normalized * size.height).toFloat()
+                            val current = Offset(x, y)
+                            if (index == 0) {
+                                path.moveTo(x, y)
+                            } else {
+                                val prior = previous ?: current
+                                val controlOffset = (current.x - prior.x) / 2f
+                                path.cubicTo(
+                                    prior.x + controlOffset,
+                                    prior.y,
+                                    current.x - controlOffset,
+                                    current.y,
+                                    current.x,
+                                    current.y
+                                )
+                            }
+                            previous = current
+                        }
+                        if (samples.size == 1) {
+                            drawCircle(scheme.primary, radius = 4.dp.toPx(), center = Offset(size.width / 2f, size.height / 2f))
+                        } else {
+                            drawPath(path, color = scheme.primary, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round))
+                        }
+                        selectedSample?.let { sample ->
+                            val x = ((sample.timeMillis - start).toDouble() / duration * size.width).toFloat()
+                            val normalized = if (range > 0.0) {
+                                (sample.value - (minValue ?: 0.0)) / range
+                            } else 0.5
+                            val y = (size.height - normalized * size.height).toFloat()
+                            drawLine(
+                                color = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                start = Offset(x, 0f),
+                                end = Offset(x, size.height),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                            drawHistorySelectionMarker(
+                                center = Offset(x, y),
+                                fill = scheme.tertiary,
+                                outline = scheme.onTertiary
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(minLabel, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                        Text(maxLabel, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EntityStateTimeline(data: HistoryGraphData, onShowMore: (() -> Unit)? = null) {
+    val scheme = MaterialTheme.colorScheme
+    val segments = remember(data.statePoints, data.periodStart, data.periodEnd) {
+        historyStateSegments(data.statePoints, data.periodStart, data.periodEnd)
+    }
+    var selectedTime by remember(data.periodStart, data.periodEnd) { mutableStateOf<Long?>(null) }
+    val selectedSegment = selectedTime?.let { time -> segments.lastOrNull { time >= it.start } }
+    MotionCard(
+        position = ItemPosition.Alone,
+        containerColor = scheme.surfaceContainerHigh,
+        longPressMorphEnabled = false
+    ) {
+        Column {
+            Text("State history", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                selectedSegment?.let { "${it.state.toStateDisplayName()} · ${selectedTime!!.toHistoryDateTimeLabel()}" }
+                    ?: historyRangeLabel(Instant.ofEpochMilli(data.periodStart), Instant.ofEpochMilli(data.periodEnd)),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant
+            )
+            onShowMore?.let { HistoryShowMoreButton(onClick = it) }
+            Spacer(Modifier.height(14.dp))
+            if (segments.isEmpty()) {
+                Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
+                    Text("No recorded history", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                }
+            } else {
+                BoxWithConstraints {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .historyScrubber(data.periodStart, data.periodEnd) { selectedTime = it }
+                    ) {
+                        segments.forEach { segment ->
+                            val duration = (segment.end - segment.start).coerceAtLeast(1L)
+                            val colors = stateTimelineColors(segment.state, scheme)
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .weight(duration.toFloat())
+                                    .fillMaxHeight()
+                                    .background(colors.container),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (maxWidth >= 56.dp) {
+                                    Text(
+                                        segment.state.toStateDisplayName(),
+                                        modifier = Modifier.padding(horizontal = 6.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.content,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Clip
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    selectedTime?.let { time ->
+                        Spacer(
+                            Modifier
+                                .offset(
+                                    x = maxWidth * ((time - data.periodStart).toFloat() /
+                                        (data.periodEnd - data.periodStart).coerceAtLeast(1L))
+                                )
+                                .width(1.dp)
+                                .height(48.dp)
+                                .background(scheme.onSurface.copy(alpha = 0.6f))
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(data.periodStart.toHistoryTimeLabel(), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    Text(((data.periodStart + data.periodEnd) / 2).toHistoryTimeLabel(), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    Text(data.periodEnd.toHistoryTimeLabel(), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EntityActivityLogbook(
+    entity: HAEntity,
+    api: HomeAssistantApi,
+    startTime: Instant? = null,
+    endTime: Instant? = null,
+    onShowMore: (() -> Unit)? = null
+) {
+    val resolvedEnd = remember(startTime, endTime) { endTime ?: Instant.now() }
+    val resolvedStart = remember(startTime, resolvedEnd) { startTime ?: resolvedEnd.minus(Duration.ofHours(24)) }
+    var entries by remember(entity.entity_id, resolvedStart, resolvedEnd) { mutableStateOf<List<EntityLogbookEntry>?>(null) }
+    LaunchedEffect(entity.entity_id, resolvedStart, resolvedEnd) {
+        entries = runCatching {
+            api.getLogbook(resolvedStart.toString(), entity.entity_id, resolvedEnd.toString())
+                .sortedByDescending { it.`when`.toInstantOrNull()?.toEpochMilli() ?: Long.MIN_VALUE }
+                .map { EntityLogbookEntry(entity, it) }
+        }.getOrDefault(emptyList())
+    }
+    ActivityLogbookCard(
+        entries = entries,
+        startTime = resolvedStart,
+        endTime = resolvedEnd,
+        onShowMore = onShowMore,
+        showEntityNames = false,
+        maxEntries = 10
+    )
+}
+
+@Composable
+internal fun MultiEntityActivityLogbook(
+    entities: List<HAEntity>,
+    api: HomeAssistantApi,
+    startTime: Instant,
+    endTime: Instant
+) {
+    val entityIds = remember(entities) { entities.map { it.entity_id } }
+    var entries by remember(entityIds, startTime, endTime) { mutableStateOf<List<EntityLogbookEntry>?>(null) }
+    LaunchedEffect(entityIds, startTime, endTime) {
+        entries = entities.flatMap { entity ->
+            runCatching {
+                api.getLogbook(startTime.toString(), entity.entity_id, endTime.toString())
+                    .map { EntityLogbookEntry(entity, it) }
+            }.getOrDefault(emptyList())
+        }.sortedByDescending { it.entry.`when`.toInstantOrNull()?.toEpochMilli() ?: Long.MIN_VALUE }
+    }
+    ActivityLogbookCard(
+        entries = entries,
+        startTime = startTime,
+        endTime = endTime,
+        showEntityNames = entities.size > 1,
+        maxEntries = 100
+    )
+}
+
+@Composable
+private fun ActivityLogbookCard(
+    entries: List<EntityLogbookEntry>?,
+    startTime: Instant,
+    endTime: Instant,
+    onShowMore: (() -> Unit)? = null,
+    showEntityNames: Boolean,
+    maxEntries: Int
+) {
+    val scheme = MaterialTheme.colorScheme
+    MotionCard(
+        position = ItemPosition.Alone,
+        containerColor = scheme.surfaceContainerHigh,
+        longPressMorphEnabled = false
+    ) {
+        Column {
+            Text("Activity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                historyRangeLabel(startTime, endTime),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant
+            )
+            onShowMore?.let { HistoryShowMoreButton(onClick = it) }
+            Spacer(Modifier.height(10.dp))
+            when {
+                entries == null -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                }
+                entries!!.isEmpty() -> Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
+                    Text("No activity in the last 24 hours", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                }
+                else -> entries.take(maxEntries).forEachIndexed { index, item ->
+                    val entry = item.entry
+                    val state = entry.activityState()
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val dotColor = stateTimelineColors(state, scheme).container
+                        Box(
+                            Modifier
+                                .width(22.dp)
+                                .height(48.dp)
+                                .drawBehind {
+                                    val x = size.width / 2f
+                                    if (index > 0) drawLine(scheme.outlineVariant, Offset(x, 0f), Offset(x, size.height / 2f), 2.dp.toPx())
+                                    if (index < entries.take(maxEntries).lastIndex) drawLine(scheme.outlineVariant, Offset(x, size.height / 2f), Offset(x, size.height), 2.dp.toPx())
+                                    drawCircle(dotColor, 5.dp.toPx(), Offset(x, size.height / 2f))
+                                }
+                        )
+                        Column(Modifier.weight(1f).padding(start = 8.dp, end = 12.dp)) {
+                            Text(state.toStateDisplayName(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            if (showEntityNames) {
+                                Text(
+                                    item.entity.attributes["friendly_name"]?.toString().orEmpty().ifBlank { item.entity.entity_id },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            } else entry.name?.takeIf {
+                                it.isNotBlank() && it != item.entity.attributes["friendly_name"]?.toString()
+                            }?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1)
+                            }
+                        }
+                        Text(entry.`when`.toActivityTimeLabel(), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryShowMoreButton(onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    MotionButton(
+        text = "Show more",
+        icon = "arrow_forward",
+        onClick = onClick,
+        modifier = Modifier.padding(top = 8.dp).height(40.dp),
+        height = 40.dp,
+        fontSize = 14.sp,
+        iconSize = 18.dp,
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        defaultState = MotionButtonState(
+            backgroundColor = scheme.secondaryContainer,
+            contentColor = scheme.onSecondaryContainer,
+            cornerRadius = 100f,
+            outlineWidth = 0.dp
+        )
+    )
+}
+
+private fun Modifier.historyScrubber(
+    periodStart: Long,
+    periodEnd: Long,
+    onTimeChanged: (Long?) -> Unit
+): Modifier = pointerInput(periodStart, periodEnd) {
+    fun select(x: Float) {
+        val fraction = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+        onTimeChanged(periodStart + ((periodEnd - periodStart) * fraction).toLong())
+    }
+    awaitEachGesture {
+        try {
+            val down = awaitFirstDown()
+            select(down.position.x)
+            drag(down.id) { change ->
+                select(change.position.x)
+                change.consume()
+            }
+        } finally {
+            onTimeChanged(null)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private fun DrawScope.drawHistorySelectionMarker(center: Offset, fill: Color, outline: Color) {
+    val path = android.graphics.Path()
+    MaterialShapes.Cookie9Sided.toPath(path)
+    val bounds = android.graphics.RectF().also { path.computeBounds(it, true) }
+    val radius = 11.dp.toPx()
+    val matrix = android.graphics.Matrix().apply {
+        setRectToRect(
+            bounds,
+            android.graphics.RectF(center.x - radius, center.y - radius, center.x + radius, center.y + radius),
+            android.graphics.Matrix.ScaleToFit.FILL
+        )
+    }
+    path.transform(matrix)
+    val composePath = path.asComposePath()
+    drawPath(composePath, color = fill)
+    drawPath(composePath, color = outline, style = Stroke(width = 2.dp.toPx()))
+}
+
+private fun historyRangeLabel(start: Instant, end: Instant): String {
+    val duration = Duration.between(start, end)
+    return when {
+        duration.toMinutes() <= 65 -> "Last hour"
+        duration.toHours() <= 25 -> "Last 24 hours"
+        duration.toDays() in 6..8 -> "Last 7 days"
+        else -> {
+            val formatter = DateTimeFormatter.ofPattern("MMM d, HH:mm").withZone(ZoneId.systemDefault())
+            "${formatter.format(start)} – ${formatter.format(end)}"
+        }
+    }
+}
+
+private fun Long.toHistoryDateTimeLabel(): String = DateTimeFormatter.ofPattern("MMM d, HH:mm")
+    .withZone(ZoneId.systemDefault())
+    .format(Instant.ofEpochMilli(this))
+
+private fun historyStateSegments(
+    points: List<HistoryStatePoint>,
+    periodStart: Long,
+    periodEnd: Long
+): List<HistoryStateSegment> {
+    if (points.isEmpty() || periodEnd <= periodStart) return emptyList()
+    val transitions = mutableListOf<HistoryStatePoint>()
+    points.sortedBy { it.timeMillis }.forEach { point ->
+        if (transitions.lastOrNull()?.state != point.state) transitions += point
+    }
+    if (transitions.isEmpty()) return emptyList()
+    if (transitions.first().timeMillis > periodStart) {
+        transitions.add(0, transitions.first().copy(timeMillis = periodStart))
+    }
+    if (transitions.last().timeMillis < periodEnd) {
+        transitions += transitions.last().copy(timeMillis = periodEnd)
+    }
+    return transitions.zipWithNext().mapNotNull { (start, end) ->
+        val segmentStart = start.timeMillis.coerceAtLeast(periodStart)
+        val segmentEnd = end.timeMillis.coerceAtMost(periodEnd)
+        if (segmentEnd > segmentStart) HistoryStateSegment(segmentStart, segmentEnd, start.state) else null
+    }
+}
+
+private fun smoothHistoryPoints(points: List<HistoryPoint>): List<HistoryPoint> {
+    if (points.size < 3) return points
+    val range = (points.maxOf { it.value } - points.minOf { it.value }).coerceAtLeast(0.001)
+    val localThreshold = range * 0.12
+    return points.mapIndexed { index, point ->
+        val values = (index - 2..index + 2)
+            .mapNotNull(points::getOrNull)
+            .filter { abs(it.value - point.value) <= localThreshold }
+        point.copy(value = values.map { it.value }.average())
+    }
+}
+
+private fun stateTimelineColors(state: String, scheme: ColorScheme): StateTimelineColors = when {
+    state.lowercase() in setOf("locked", "closed", "armed", "armed_home", "armed_away", "armed_night") ->
+        StateTimelineColors(scheme.primary, scheme.onPrimary)
+    state.lowercase() in setOf("unlocked", "open", "triggered", "jammed") ->
+        StateTimelineColors(scheme.error, scheme.onError)
+    state.lowercase() in setOf("locking", "unlocking", "opening", "closing", "pending") ->
+        StateTimelineColors(scheme.tertiary, scheme.onTertiary)
+    state.lowercase() in setOf("unknown", "unavailable") ->
+        StateTimelineColors(scheme.surfaceVariant, scheme.onSurfaceVariant)
+    else -> StateTimelineColors(scheme.secondaryContainer, scheme.onSecondaryContainer)
+}
+
+private fun HALogbookEntry.activityState(): String = state?.takeIf(String::isNotBlank)
+    ?: message?.removePrefix("changed to ")?.takeIf(String::isNotBlank)
+    ?: message?.takeIf(String::isNotBlank)
+    ?: name.orEmpty().ifBlank { "Activity" }
+
+private fun String.toStateDisplayName(): String = replace('_', ' ').replaceFirstChar { it.titlecase() }
+
+private fun Long.toHistoryTimeLabel(): String = DateTimeFormatter.ofPattern("HH:mm")
+    .withZone(ZoneId.systemDefault())
+    .format(Instant.ofEpochMilli(this))
+
+private fun String.toActivityTimeLabel(): String = toInstantOrNull()?.let {
+    DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(it)
+}.orEmpty()
+
+private fun preferredHistoryAttribute(entity: HAEntity): String? {
+    if (entity.state.toDoubleOrNull() != null) return null
+    val candidates = when (entity.entity_id.substringBefore('.')) {
+        "climate" -> listOf("current_temperature", "temperature")
+        "fan" -> listOf("percentage")
+        "cover" -> listOf("current_position")
+        "light" -> listOf("brightness")
+        "humidifier" -> listOf("current_humidity", "humidity")
+        else -> emptyList()
+    }
+    return candidates.firstOrNull { entity.attributes[it].asDoubleOrNull() != null }
+}
+
+private fun historyValue(state: HAHistoryState, attribute: String?): Double? =
+    if (attribute == null) state.state.toDoubleOrNull() else state.attributes[attribute].asDoubleOrNull()
+
+private fun String.toInstantOrNull(): Instant? =
+    runCatching { Instant.parse(this) }.getOrNull()
+        ?: runCatching { OffsetDateTime.parse(this).toInstant() }.getOrNull()
 
 private fun climateOptions(
     row: PickerRowSpec?,
@@ -1334,8 +1982,11 @@ private fun initialTargetTemperature(entity: HAEntity, minTemp: Double, maxTemp:
         .coerceIn(minTemp, maxTemp)
 
 private fun roundToClimateStep(value: Double, minTemp: Double, maxTemp: Double, step: Double): Double {
-    val rounded = round(value / step) * step
-    return rounded.coerceIn(minTemp, maxTemp)
+    val rounded = minTemp + round((value - minTemp) / step) * step
+    return BigDecimal.valueOf(rounded)
+        .setScale(climateStepDecimalPlaces(step), RoundingMode.HALF_UP)
+        .toDouble()
+        .coerceIn(minTemp, maxTemp)
 }
 
 private fun dialTemperatureForOffset(
@@ -1407,12 +2058,17 @@ private fun Any?.asDoubleOrNull(): Double? =
 private fun Double.toServiceNumber(): Any =
     if (abs(this - roundToInt()) < 0.001) roundToInt() else this
 
+private fun formatTemperature(value: Double, step: Double): String =
+    BigDecimal.valueOf(value)
+        .setScale(climateStepDecimalPlaces(step), RoundingMode.HALF_UP)
+        .stripTrailingZeros()
+        .toPlainString()
+
 private fun formatTemperature(value: Double): String =
-    if (abs(value - value.roundToInt()) < 0.05) {
-        value.roundToInt().toString()
-    } else {
-        String.format(Locale.US, "%.1f", value)
-    }
+    BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+
+private fun climateStepDecimalPlaces(step: Double): Int =
+    BigDecimal.valueOf(step).stripTrailingZeros().scale().coerceAtLeast(0)
 
 private fun climateModeColor(mode: String): Color =
     when (mode.lowercase(Locale.US)) {

@@ -12,8 +12,9 @@
 #   public *;
 #}
 
-# Preserve source locations for retraced Play Console stack traces.
--keepattributes SourceFile,LineNumberTable
+# Preserve source locations for retraced Play Console stack traces and generic
+# collection types used by Gson's TypeToken/reflective field adapters.
+-keepattributes SourceFile,LineNumberTable,Signature
 -renamesourcefileattribute SourceFile
 
 # These generated receiver names are stored as strings and loaded reflectively.
@@ -21,6 +22,13 @@
 
 # Gson creates Home Assistant entities reflectively from unannotated field names.
 -keep class com.feldman.ha.data.HAEntity { *; }
+-keep class com.feldman.ha.data.HAHistoryState { *; }
+-keep class com.feldman.ha.data.HALogbookEntry { *; }
+
+# Gson persists the Broadlink wizard's nested command list reflectively. Keeping
+# these models prevents a release-only List<LinkedTreeMap> -> BroadlinkCommand cast.
+-keep class com.feldman.ha.ui.pages.BroadlinkCommand { *; }
+-keep class com.feldman.ha.ui.pages.BroadlinkProfile { *; }
 
 # Gson creates Frigate API models reflectively from unannotated field names.
 -keep class com.feldman.ha.api.FrigateConfig { *; }

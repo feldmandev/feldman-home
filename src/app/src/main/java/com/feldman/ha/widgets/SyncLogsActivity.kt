@@ -10,7 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.feldman.motion.AppTheme
+import com.feldman.motion.MotionTheme
 import com.feldman.motion.SettingsScaffold
 import com.feldman.motion.rememberSymbolPainter
 
@@ -18,7 +18,7 @@ class SyncLogsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            AppTheme {
+            MotionTheme {
                 LogViewer()
             }
         }

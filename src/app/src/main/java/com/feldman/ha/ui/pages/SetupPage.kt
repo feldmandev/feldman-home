@@ -51,6 +51,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
@@ -88,6 +89,7 @@ import com.feldman.ha.api.provideHAApi
 import com.feldman.motion.rememberSymbolPainter
 import com.feldman.motion.MotionButton
 import com.feldman.motion.MotionButtonState
+import com.feldman.motion.MotionSwitch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -110,7 +112,8 @@ private const val DefaultHomeAssistantUrl = "http://homeassistant.local:8123"
 private enum class SetupStep(val title: String) {
     Instance("Instance"),
     Token("Login"),
-    Cameras("Cameras")
+    Cameras("Cameras"),
+    Display("Display")
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -119,9 +122,16 @@ fun SetupPage(
     initialBaseUrl: String,
     initialToken: String,
     initialFrigateUrl: String,
+    initialDashboardFullscreen: Boolean,
     canDismiss: Boolean,
     onDismiss: () -> Unit,
-    onSave: (baseUrl: String, token: String, frigateUrl: String, oauthSession: HomeAssistantOAuthSession?) -> Unit
+    onSave: (
+        baseUrl: String,
+        token: String,
+        frigateUrl: String,
+        dashboardFullscreen: Boolean,
+        oauthSession: HomeAssistantOAuthSession?
+    ) -> Unit
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -136,6 +146,9 @@ fun SetupPage(
     var token by remember(initialToken) { mutableStateOf(initialToken) }
     var oauthSession by remember { mutableStateOf<HomeAssistantOAuthSession?>(null) }
     var frigateUrl by remember(initialFrigateUrl) { mutableStateOf(initialFrigateUrl) }
+    var dashboardFullscreen by remember(initialDashboardFullscreen) {
+        mutableStateOf(initialDashboardFullscreen)
+    }
     var showToken by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
@@ -239,7 +252,13 @@ fun SetupPage(
             }.fold(
                 onSuccess = {
                     isSaving = false
-                    onSave(normalizedBaseUrl, normalizedToken, normalizedFrigate, oauthSession)
+                    onSave(
+                        normalizedBaseUrl,
+                        normalizedToken,
+                        normalizedFrigate,
+                        dashboardFullscreen,
+                        oauthSession
+                    )
                 },
                 onFailure = { error ->
                     isSaving = false
@@ -389,6 +408,10 @@ fun SetupPage(
                                         errorMessage = null
                                     }
                                 )
+                                SetupStep.Display -> DashboardDisplayStep(
+                                    fullscreen = dashboardFullscreen,
+                                    onFullscreenChange = { dashboardFullscreen = it }
+                                )
                             }
                         }
 
@@ -400,6 +423,7 @@ fun SetupPage(
                         SetupStep.Instance -> normalizeHomeAssistantUrl(baseUrl).isNotBlank()
                         SetupStep.Token -> token.isNotBlank()
                         SetupStep.Cameras -> true
+                        SetupStep.Display -> true
                     }
 
                     SetupSaveDock(
@@ -866,6 +890,74 @@ private fun CamerasStep(
             color = colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
+    }
+}
+
+@Composable
+private fun DashboardDisplayStep(
+    fullscreen: Boolean,
+    onFullscreenChange: (Boolean) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "How should the dashboard open?",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = colorScheme.onSurface
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Fullscreen gives cards more room by hiding the app bar and navigation.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(20.dp))
+        Surface(
+            color = colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(28.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter("fullscreen"),
+                        contentDescription = null,
+                        tint = colorScheme.onPrimary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Start in fullscreen",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Tap the floating exit button to show the normal controls again.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+                MotionSwitch(
+                    checked = fullscreen,
+                    onCheckedChange = onFullscreenChange
+                )
+            }
+        }
     }
 }
 

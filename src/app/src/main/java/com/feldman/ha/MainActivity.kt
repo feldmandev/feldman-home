@@ -1,7 +1,11 @@
 package com.feldman.ha
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
+import android.os.Build
+import android.view.View
+import android.view.ViewTreeObserver
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,6 +21,8 @@ import com.feldman.ha.api.HomeAssistantWebSocket
 import com.feldman.ha.api.getStoredApi
 import com.feldman.ha.api.provideHAApi
 import com.feldman.ha.data.HAEntity
+import com.feldman.ha.ui.cards.LocalCardPalettePreferences
+import com.feldman.ha.ui.cards.rememberCardPalettePreferences
 import com.feldman.ha.widgets.WidgetNetworkGate
 import com.feldman.ha.widgets.WidgetRegistry
 import com.feldman.ha.mobile.MobileAppRegistration
@@ -33,14 +39,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.feldman.motion.MotionLevel
-import com.feldman.motion.ThemeRepository
-import com.feldman.motion.appbars.FloatingBottomAppBar
-import com.feldman.motion.appbars.MotionBottomBarHost
-import com.feldman.motion.appbars.FloatingToolbarDefaults
-import com.feldman.motion.appbars.VerticalFloatingToolbar
-import com.feldman.motion.navigation.DestBackStack
-import com.feldman.motion.navigation.rememberMotionNavigationState
+import com.feldman.motion.MotionThemeRepository
+import com.feldman.motion.MotionNavigationBar
+import com.feldman.motion.MotionBottomBarHost
+import com.feldman.motion.FloatingToolbarDefaults
+import com.feldman.motion.VerticalFloatingToolbar
+import com.feldman.motion.MotionDestBackStack as DestBackStack
+import com.feldman.motion.rememberMotionNavigationState
 import com.feldman.ha.ui.pages.SetupPage
+import com.feldman.ha.ui.pages.DashboardFullscreenSetting
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import kotlinx.coroutines.*
@@ -56,6 +63,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
@@ -65,6 +73,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
@@ -80,18 +92,48 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.res.painterResource
 import com.feldman.motion.rememberSymbolPainter
-import com.feldman.ha.ui.cards.ExpressiveCanvasSetting
-import com.feldman.ha.ui.cards.FactoryEntityStateSheet
+import com.feldman.motion.rememberExpressiveDesign
+import com.feldman.motion.MotionSpecs
 import com.feldman.ha.ui.pages.SHEET_BACKGROUND_BLUR
 import com.feldman.ha.ui.pages.factorySpecForEntity
-import com.feldman.ha.ui.pages.rememberDashboardEntitySheetState
+import com.feldman.motion.MotionTheme
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlin.math.max
 import kotlin.math.sqrt
 
 // How often the dashboard pulls a fresh REST snapshot on top of the live WebSocket.
 private const val AUTO_REFRESH_SECONDS = 30
 private const val EDIT_REVEAL_SOLID_FRACTION = 0.7f
+
+@Composable
+private fun HomeTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val themeMode by remember(context) { MotionThemeRepository(context).themeMode }
+        .collectAsState(initial = null)
+    val cardPalette = rememberCardPalettePreferences()
+    if (themeMode == null || cardPalette == null) return
+
+    // Motion initially falls back to the system mode while its own preference flow starts.
+    // Seed that fallback with the saved mode so the first frame already uses the right palette.
+    val themeConfiguration = remember(configuration, themeMode) {
+        Configuration(configuration).apply {
+            val nightMode = when (themeMode) {
+                1 -> Configuration.UI_MODE_NIGHT_NO
+                2 -> Configuration.UI_MODE_NIGHT_YES
+                else -> configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            }
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or nightMode
+        }
+    }
+    CompositionLocalProvider(
+        LocalConfiguration provides themeConfiguration,
+        LocalCardPalettePreferences provides cardPalette
+    ) {
+        MotionTheme(content = content)
+    }
+}
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -102,6 +144,10 @@ class MainActivity : ComponentActivity() {
         override suspend fun getEntities() = emptyList<HAEntity>()
         override suspend fun getStates() = emptyList<HAEntity>()
         override suspend fun getState(entityId: String) = HAEntity(entityId, "unknown", emptyMap())
+        override suspend fun getHistory(startTime: String, entityId: String, significantChangesOnly: Boolean, endTime: String?) =
+            emptyList<List<com.feldman.ha.data.HAHistoryState>>()
+        override suspend fun getLogbook(startTime: String, entityId: String, endTime: String?) =
+            emptyList<com.feldman.ha.data.HALogbookEntry>()
         override suspend fun getServices() = emptyList<Map<String, Any>>()
         override suspend fun callService(domain: String, service: String, body: Map<String, Any>) = retrofit2.Response.success(Unit)
         override suspend fun renderTemplate(body: Map<String, Any>) =
@@ -114,6 +160,7 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         val entityId = intent?.getStringExtra(EXTRA_OPEN_ENTITY_SHEET)?.takeIf { it.isNotBlank() }
             ?: return
+        intent.removeExtra(EXTRA_OPEN_ENTITY_SHEET)
         widgetSheetEntityId = entityId
         widgetSheetRequestId++
     }
@@ -132,13 +179,14 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) AppVersionTracker.recordOpen(this)
         handleIntent(intent)
         WidgetRegistry.init(this)
 
         val prefs = getSharedPreferences("ha_prefs", MODE_PRIVATE)
-        val token = prefs.getString("token", "") ?: ""
-        val baseUrl = prefs.getString("url", "http://homeassistant.local:8123/api/") ?: ""
-        val frigateUrl = prefs.getString("frigate_url", "") ?: ""
+        var token by mutableStateOf(prefs.getString("token", "") ?: "")
+        var baseUrl by mutableStateOf(prefs.getString("url", "http://homeassistant.local:8123/api/") ?: "")
+        var frigateUrl by mutableStateOf(prefs.getString("frigate_url", "") ?: "")
         showSetupDialog = !HomeAssistantAuth.hasCredentials(this)
 
         if (!showSetupDialog) {
@@ -160,12 +208,23 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        var themeReady = false
+        val contentView = findViewById<View>(android.R.id.content)
+        contentView.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!themeReady) return false
+                contentView.viewTreeObserver.removeOnPreDrawListener(this)
+                return true
+            }
+        })
+
         setContent {
             // App-wide theme from the motion button library (dynamic color + googleSans
             // typography with proper Material sizes). This also fixes the tiny settings top-bar
             // title, which was caused by the old home AppTypography defining titleLarge with no
             // fontSize and motion's AppTheme inheriting it.
-            com.feldman.motion.AppTheme {
+            HomeTheme {
+                SideEffect { themeReady = true }
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -207,19 +266,24 @@ class MainActivity : ComponentActivity() {
                             initialBaseUrl = baseUrl,
                             initialToken = token,
                             initialFrigateUrl = frigateUrl,
+                            initialDashboardFullscreen = DashboardFullscreenSetting.isEnabled(this@MainActivity),
                             canDismiss = false,
                             onDismiss = {
                                 showSetupDialog = false
                             },
-                            onSave = { newBaseUrl, newToken, newFrigateUrl, oauthSession ->
+                            onSave = { newBaseUrl, newToken, newFrigateUrl, fullscreen, oauthSession ->
                                 if (oauthSession != null) {
                                     HomeAssistantAuth.saveOAuthSession(this@MainActivity, newBaseUrl, newFrigateUrl, oauthSession)
                                 } else {
                                     HomeAssistantAuth.saveManualToken(this@MainActivity, newBaseUrl, newToken, newFrigateUrl)
                                 }
+                                DashboardFullscreenSetting.setEnabled(this@MainActivity, fullscreen)
+                                token = prefs.getString("token", "").orEmpty()
+                                baseUrl = prefs.getString("url", "").orEmpty()
+                                frigateUrl = prefs.getString("frigate_url", "").orEmpty()
+                                api = getStoredApi(this@MainActivity) ?: provideHAApi(token, baseUrl)
                                 registerMobileAppInBackground()
                                 showSetupDialog = false
-                                recreate()
                             }
                         )
                         return@Surface
@@ -607,8 +671,12 @@ class MainActivity : ComponentActivity() {
                     val currentScreen = backStack.backStack.lastOrNull() ?: AppDest.Dashboard()
                     var bottomBarHeight by remember { mutableStateOf(0.dp) }
                     var isSystemFullscreen by remember { mutableStateOf(false) }
-                    val dashboardEntitySheetState = rememberDashboardEntitySheetState()
-                    val isDashboardEntitySheetOpen = dashboardEntitySheetState.entityId != null
+                    val dashboardFullscreen = DashboardFullscreenSetting.isEnabled(context)
+                    val isDashboardFullscreen = dashboardFullscreen && currentScreen is AppDest.Dashboard
+                    val hasFrigateNavigation = frigateUrl.toHttpUrlOrNull()?.let {
+                        it.scheme == "http" || it.scheme == "https"
+                    } == true
+                    val isDashboardEntitySheetOpen = currentScreen is AppDest.EntitySheet
                     var dashboardEditActionId by remember { mutableIntStateOf(0) }
                     var dashboardEditActionRequest by remember {
                         mutableStateOf<DashboardEditActionRequest?>(null)
@@ -621,6 +689,12 @@ class MainActivity : ComponentActivity() {
                     val destinations = remember(frigateUrl, token, baseUrl) {
                         listOf(
                             AppDest.Dashboard(),
+                            AppDest.EntitySheet(""),
+                            AppDest.DeviceDetails(""), // placeholder to register the KClass
+                            AppDest.History(""),
+                            AppDest.Logbook(""),
+                            AppDest.HistoryTargetPicker("HISTORY", ""),
+                            AppDest.PhoneAlarms(),
                             AppDest.Grid(frigateUrl, token),
                             AppDest.Detail("", frigateUrl, token), // placeholder to register the KClass
                             AppDest.HACamera("", baseUrl, token),  // placeholder to register the KClass
@@ -631,19 +705,56 @@ class MainActivity : ComponentActivity() {
                             AppDest.ScreensaverSettings,
                             AppDest.CameraSettings,
                             AppDest.PhoneSettings,
+                            AppDest.BroadlinkSetup,
                             AppDest.CustomFeatureDetail("", null)
                         )
                     }
 
-                    // Only show destinations with valid icons in the bottom bar
-                    val bottomBarDestinations = remember(destinations) {
+                    val topLevelDestinations = remember(destinations) {
                         destinations.filter { it.filledIcon != 0 }
                     }
-                    val motionLevel by remember(context) { ThemeRepository(context).motionLevel }
+                    val bottomBarDestinations = remember(topLevelDestinations, hasFrigateNavigation) {
+                        if (hasFrigateNavigation) topLevelDestinations
+                        else emptyList()
+                    }
+                    val motionLevel by remember(context) { MotionThemeRepository(context).motionLevel }
                         .collectAsState(initial = MotionLevel.MEDIUM)
+                    val fullscreenContentAlpha = remember { Animatable(1f) }
+                    var fullscreenTransitionRunning by remember { mutableStateOf(false) }
+                    val fullscreenTransitionSpec = remember(motionLevel) {
+                        MotionSpecs.withLevel(motionLevel).symbolTween()
+                    }
+                    val onDashboardFullscreenChange: (Boolean) -> Unit = { enabled ->
+                        if (enabled != dashboardFullscreen && !fullscreenTransitionRunning) {
+                            if (motionLevel == MotionLevel.NONE) {
+                                if (enabled) {
+                                    edit = false
+                                    activeCardKey = null
+                                }
+                                DashboardFullscreenSetting.setEnabled(context, enabled)
+                            } else {
+                                mainScope.launch {
+                                    fullscreenTransitionRunning = true
+                                    try {
+                                        fullscreenContentAlpha.animateTo(0f, fullscreenTransitionSpec)
+                                        if (enabled) {
+                                            edit = false
+                                            activeCardKey = null
+                                        }
+                                        DashboardFullscreenSetting.setEnabled(context, enabled)
+                                        withFrameNanos { }
+                                        fullscreenContentAlpha.animateTo(1f, fullscreenTransitionSpec)
+                                    } finally {
+                                        fullscreenContentAlpha.snapTo(1f)
+                                        fullscreenTransitionRunning = false
+                                    }
+                                }
+                            }
+                        }
+                    }
                     val navigationState = rememberMotionNavigationState(
                         backStack = backStack.backStack,
-                        topLevelDestinations = bottomBarDestinations,
+                        topLevelDestinations = topLevelDestinations,
                         motionLevel = motionLevel,
                         showsBottomBar = { it.showNavigation }
                     )
@@ -651,11 +762,15 @@ class MainActivity : ComponentActivity() {
                     val configuration = LocalConfiguration.current
                     val isLandscape = configuration.orientation ==
                         android.content.res.Configuration.ORIENTATION_LANDSCAPE
-                    val showRail = isLandscape && !isSystemFullscreen && currentScreen.showNavigation
+                    val showRail = isLandscape && hasFrigateNavigation && !isSystemFullscreen &&
+                        !isDashboardFullscreen && currentScreen.showNavigation
                     val useLargeDashboardEditFab = configuration.screenHeightDp >= 600
-                    val scaffoldPadding = if (showRail || isSystemFullscreen) PaddingValues(0.dp)
+                    val scaffoldPadding = if (showRail || isSystemFullscreen || isDashboardFullscreen) PaddingValues(0.dp)
                                          else PaddingValues(bottom = bottomBarHeight)
-                    val expressiveCanvas = ExpressiveCanvasSetting.isEnabled(context)
+                    val bottomBarBackdropLayer = rememberGraphicsLayer()
+                    val captureBottomBarBackdrop = !showRail &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    val expressiveCanvas = rememberExpressiveDesign()
                     val railContainerColor = if (expressiveCanvas) {
                         Color.Transparent
                     } else {
@@ -753,11 +868,13 @@ class MainActivity : ComponentActivity() {
                         configEntityId = configEntityId,
                         onConfigEntityIdChange = { configEntityId = it },
                         onShowSettings = { backStack.navigate(AppDest.Settings) },
+                        dashboardFullscreen = dashboardFullscreen,
+                        onDashboardFullscreenChange = onDashboardFullscreenChange,
                         onFullScreenChange = { isSystemFullscreen = it },
-                        dashboardEntitySheetState = dashboardEntitySheetState,
                         hostManagesDashboardBackground = true,
                         externalSheetEntityId = widgetSheetEntityId,
                         externalSheetRequestId = widgetSheetRequestId,
+                        onExternalSheetOpened = { widgetSheetEntityId = null },
                         baseUrl = baseUrl,
                         token = token,
                         tokenProvider = { HomeAssistantAuth.currentAccessToken(context) },
@@ -775,6 +892,13 @@ class MainActivity : ComponentActivity() {
                         loadFailed = loadFailed,
                         refreshCountdown = refreshCountdown,
                         onRetryLoad = ::retryLoad,
+                        onRefreshEntities = {
+                            mainScope.launch {
+                                runCatching {
+                                    refreshDashboardSnapshot(selected.map { it.entity_id }.ifEmpty { savedIds })
+                                }
+                            }
+                        },
                         onAddEntity = onAddEntity,
                         onRemoveEntity = onRemoveEntity,
                         dashboardEditActionRequest = dashboardEditActionRequest,
@@ -785,14 +909,15 @@ class MainActivity : ComponentActivity() {
                         },
                     )
 
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(dashboardPageColor)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .blur(
-                                    (dashboardEntitySheetState.backgroundReveal.value *
-                                        SHEET_BACKGROUND_BLUR).dp
-                                )
+                                .graphicsLayer { alpha = fullscreenContentAlpha.value }
                                 .then(
                                     if (expressiveCanvas) {
                                         Modifier.dashboardRailEditRevealBackground(
@@ -917,129 +1042,145 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                    } else {
+                        } else {
                         Box(modifier = Modifier.fillMaxSize()) {
                             CompositionLocalProvider(LocalAppState provides appState) {
-                                AppNavHost(backStack = backStack, destinations = destinations, navigationState = navigationState, dashboardBackgroundColor = dashboardPageColor, modifier = Modifier.fillMaxSize())
+                                AppNavHost(
+                                    backStack = backStack,
+                                    destinations = destinations,
+                                    navigationState = navigationState,
+                                    dashboardBackgroundColor = dashboardPageColor,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(
+                                            if (captureBottomBarBackdrop) {
+                                                Modifier.drawWithContent {
+                                                    bottomBarBackdropLayer.record {
+                                                        this@drawWithContent.drawContent()
+                                                    }
+                                                    drawLayer(bottomBarBackdropLayer)
+                                                }
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                )
                             }
                             SnackbarHost(
                                 hostState = snackbarHostState,
                                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomBarHeight + 16.dp)
                             ) { data -> AppSnackbar(data) }
 
-                            // The shared host waits for the page transition before returning.
-                            val showBottomBar = !isSystemFullscreen &&
+                            val displayedBottomBarDestinations =
+                                if (isDashboardFullscreen) emptyList() else bottomBarDestinations
+                            val canShowBottomChrome = !isSystemFullscreen &&
                                 !isDashboardEntitySheetOpen
-                            MotionBottomBarHost(
-                                navigationState = navigationState,
-                                visible = showBottomBar,
-                                motionLevel = motionLevel,
-                                bottomBarHeight = bottomBarHeight,
-                                fullyDarkened = true,
-                                darkeningHeight = 240.dp,
-                                modifier = Modifier.align(Alignment.BottomCenter)
-                            ) {
-                                FloatingBottomAppBar(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    visible = true,
-                                    currentDest = currentScreen,
-                                    destinations = bottomBarDestinations,
-                                    showContrast = false,
+                            val showDashboardEditToolbar = !isDashboardFullscreen &&
+                                currentScreen is AppDest.Dashboard && edit
+
+                            if (displayedBottomBarDestinations.isNotEmpty() || showDashboardEditToolbar) {
+                                // The shared host waits for the page transition before returning.
+                                MotionBottomBarHost(
+                                    navigationState = navigationState,
+                                    visible = canShowBottomChrome,
+                                    motionLevel = motionLevel,
+                                    bottomBarHeight = bottomBarHeight,
                                     fullyDarkened = true,
-                                    onNavigate = { dest -> backStack.navigateTop(dest) },
-                                    onHeightChanged = { bottomBarHeight = it },
-                                    darkeningHeight = 240.dp,
-                                    // Editing only means anything on the dashboard, so the slot
-                                    // stays empty elsewhere and the toolbar collapses back to
-                                    // just its destinations.
-                                    floatingActionButton = if (currentScreen is AppDest.Dashboard) {
-                                        {
-                                            DashboardEditFab(
-                                                editing = edit,
-                                                onClick = onDashboardEditFabClick
+                                    darkeningHeight = 180.dp,
+                                    backdropLayer = bottomBarBackdropLayer.takeIf {
+                                        captureBottomBarBackdrop
+                                    },
+                                    modifier = Modifier.align(Alignment.BottomCenter)
+                                ) {
+                                    MotionNavigationBar(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        visible = true,
+                                        currentDest = currentScreen,
+                                        destinations = displayedBottomBarDestinations,
+                                        showContrast = false,
+                                        onNavigate = { dest -> backStack.navigateTop(dest) },
+                                        onHeightChanged = { bottomBarHeight = it },
+                                        // Editing only means anything on the dashboard, so the slot
+                                        // stays empty elsewhere and the toolbar collapses back to
+                                        // just its destinations.
+                                        floatingActionButton = if (currentScreen is AppDest.Dashboard) {
+                                            {
+                                                DashboardEditFab(
+                                                    editing = edit,
+                                                    onClick = onDashboardEditFabClick
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        toolbarContent = if (currentScreen is AppDest.Dashboard && edit) {
+                                            {
+                                                DashboardToolbarButton("Add", "add", emphasized = activeCardKey == null) {
+                                                    requestDashboardEditAction(DashboardEditAction.ADD)
+                                                }
+                                                Spacer(Modifier.width(4.dp))
+                                                AnimatedVisibility(
+                                                    visible = activeCardKey == null,
+                                                    enter = fadeIn() + expandHorizontally(),
+                                                    exit = fadeOut() + shrinkHorizontally()
+                                                ) {
+                                                    DashboardToolbarButton("Layout settings", "tune") {
+                                                        backStack.navigate(AppDest.DashboardSettings)
+                                                    }
+                                                }
+                                                AnimatedVisibility(
+                                                    visible = activeCardKey != null,
+                                                    enter = fadeIn() + expandHorizontally(),
+                                                    exit = fadeOut() + shrinkHorizontally()
+                                                ) {
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        DashboardToolbarButton("Edit", "edit", emphasized = true) {
+                                                            requestDashboardEditAction(DashboardEditAction.EDIT)
+                                                        }
+                                                        DashboardToolbarButton("Delete", "delete", destructive = true) {
+                                                            requestDashboardEditAction(DashboardEditAction.DELETE)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        toolbarColors = if (activeCardKey == null) {
+                                            FloatingToolbarDefaults.standardFloatingToolbarColors(
+                                                toolbarContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                                toolbarContentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                            )
+                                        } else {
+                                            FloatingToolbarDefaults.vibrantFloatingToolbarColors(
+                                                toolbarContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                                toolbarContentColor = MaterialTheme.colorScheme.onTertiaryContainer
                                             )
                                         }
-                                    } else {
-                                        null
-                                    },
-                                    toolbarContent = if (currentScreen is AppDest.Dashboard && edit) {
-                                        {
-                                            DashboardToolbarButton("Add", "add", emphasized = activeCardKey == null) {
-                                                requestDashboardEditAction(DashboardEditAction.ADD)
-                                            }
-                                            Spacer(Modifier.width(4.dp))
-                                            AnimatedVisibility(
-                                                visible = activeCardKey == null,
-                                                enter = fadeIn() + expandHorizontally(),
-                                                exit = fadeOut() + shrinkHorizontally()
-                                            ) {
-                                                DashboardToolbarButton("Layout settings", "tune") {
-                                                    backStack.navigate(AppDest.DashboardSettings)
-                                                }
-                                            }
-                                            AnimatedVisibility(
-                                                visible = activeCardKey != null,
-                                                enter = fadeIn() + expandHorizontally(),
-                                                exit = fadeOut() + shrinkHorizontally()
-                                            ) {
-                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    DashboardToolbarButton("Edit", "edit", emphasized = true) {
-                                                        requestDashboardEditAction(DashboardEditAction.EDIT)
-                                                    }
-                                                    DashboardToolbarButton("Delete", "delete", destructive = true) {
-                                                        requestDashboardEditAction(DashboardEditAction.DELETE)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    toolbarColors = if (activeCardKey == null) {
-                                        FloatingToolbarDefaults.standardFloatingToolbarColors(
-                                            toolbarContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                            toolbarContentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                }
+                            } else if (canShowBottomChrome && !isDashboardFullscreen && currentScreen is AppDest.Dashboard) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .windowInsetsPadding(
+                                            WindowInsets.safeDrawing.only(
+                                                WindowInsetsSides.Bottom + WindowInsetsSides.End
+                                            )
                                         )
-                                    } else {
-                                        FloatingToolbarDefaults.vibrantFloatingToolbarColors(
-                                            toolbarContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                            toolbarContentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                                        )
-                                    }
-                                )
+                                        .padding(16.dp)
+                                ) {
+                                    DashboardEditFab(
+                                        editing = false,
+                                        large = useLargeDashboardEditFab,
+                                        onClick = onDashboardEditFabClick
+                                    )
+                                }
                             }
                         }
                     }
                         }
 
-                        dashboardEntitySheetState.entityId?.let { id ->
-                            val sheetEntity = all.firstOrNull { it.entity_id == id }
-                            val sheetSpec = sheetEntity?.let {
-                                factorySpecForEntity(it, configs[it.entity_id])
-                            }
-                            if (sheetEntity != null && sheetSpec != null) {
-                                CompositionLocalProvider(LocalAppState provides appState) {
-                                    FactoryEntityStateSheet(
-                                        entity = sheetEntity,
-                                        spec = sheetSpec,
-                                        api = api,
-                                        names = names,
-                                        configs = configs,
-                                        allEntities = all,
-                                        originCoords = dashboardEntitySheetState.originCoords,
-                                        originLocal = dashboardEntitySheetState.originLocal,
-                                        slideProgress = dashboardEntitySheetState.slide.value,
-                                        scrimProgress = dashboardEntitySheetState.backgroundReveal.value,
-                                        onUpdated = dashboardEntitySheetState.onUpdated,
-                                        onDismiss = dashboardEntitySheetState::dismiss
-                                    )
-                                }
-                            } else {
-                                LaunchedEffect(id) {
-                                    dashboardEntitySheetState.dismiss()
-                                }
-                            }
-                        }
                     }
                 }
             }

@@ -11,8 +11,8 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
-import androidx.glance.appwidget.updateAll
 import com.feldman.ha.widgets.generated.*
 import kotlinx.coroutines.launch
 
@@ -150,19 +150,21 @@ object WidgetRefreshScheduler {
         }
     }
 
-    /**
-     * Force every existing widget of every type to recompose with the current rendering code
-     * and the latest captured colors. This is the canonical Glance refresh — used after an app
-     * upgrade / boot and on app start, since Android does NOT re-render home-screen widgets when
-     * the APK is replaced (they keep stale RemoteViews until something calls update()).
-     */
+    /** Recompose each actual widget with the key of its registered provider. */
     suspend fun updateAllProviders(context: Context) {
         val appCtx = context.applicationContext
+        val appWidgetManager = AppWidgetManager.getInstance(appCtx)
+        val glanceManager = GlanceAppWidgetManager(appCtx)
         FactoryWidgetProviderCatalog.entries.forEach { entry ->
-            runCatching {
-                FactoryGlanceAppWidget(entry.widgetKey).updateAll(appCtx)
-            }.onFailure {
-                Log.w(TAG, "updateAllProviders[${entry.widgetKey}] failed", it)
+            val provider = ComponentName(appCtx, entry.receiverClassName)
+            appWidgetManager.getAppWidgetIds(provider).forEach { appWidgetId ->
+                runCatching {
+                    val glanceId = glanceManager.getGlanceIdBy(appWidgetId)
+                    FactoryGlanceAppWidget(entry.widgetKey).update(appCtx, glanceId)
+                    Log.d(TAG, "updateAllProviders[${entry.widgetKey}]: updated id=$appWidgetId")
+                }.onFailure {
+                    Log.w(TAG, "updateAllProviders[${entry.widgetKey}]: failed id=$appWidgetId", it)
+                }
             }
         }
     }
@@ -308,6 +310,53 @@ abstract class FactoryWidgetReceiver : GlanceAppWidgetReceiver() {
         // which only sleeps it). The service's own getAllConfiguredEntityIds check will
         // also stop it on next wake if no other widget types remain.
         runCatching { context.stopService(Intent(context, WidgetSyncService::class.java)) }
+    }
+}
+
+/** The current Launcher widget palette, supplied by Lawnchair after a live theme change. */
+object LauncherWidgetTheme {
+    const val ACTION_UPDATE = "com.feldman.ha.action.UPDATE_LAUNCHER_WIDGET_THEME"
+    const val PRESENT = "launcher_widget_scheme_present"
+    const val BACKGROUND = "launcher_widget_scheme_background"
+    const val ON_BACKGROUND = "launcher_widget_scheme_on_background"
+    const val ON_BACKGROUND_VARIANT = "launcher_widget_scheme_on_background_variant"
+    const val BUTTON = "launcher_widget_scheme_button"
+    const val BUTTON_ON = "launcher_widget_scheme_button_on"
+    const val HEADER_ICON = "launcher_widget_scheme_header_icon"
+}
+
+class LauncherWidgetThemeReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != LauncherWidgetTheme.ACTION_UPDATE) return
+
+        val extras = listOf(
+            "background",
+            "on_background",
+            "on_background_variant",
+            "button",
+            "button_on",
+            "header_icon",
+        )
+        if (extras.any { !intent.hasExtra(it) }) return
+
+        context.getSharedPreferences("ha_prefs", Context.MODE_PRIVATE).edit()
+            .putInt(LauncherWidgetTheme.BACKGROUND, intent.getIntExtra("background", 0))
+            .putInt(LauncherWidgetTheme.ON_BACKGROUND, intent.getIntExtra("on_background", 0))
+            .putInt(LauncherWidgetTheme.ON_BACKGROUND_VARIANT, intent.getIntExtra("on_background_variant", 0))
+            .putInt(LauncherWidgetTheme.BUTTON, intent.getIntExtra("button", 0))
+            .putInt(LauncherWidgetTheme.BUTTON_ON, intent.getIntExtra("button_on", 0))
+            .putInt(LauncherWidgetTheme.HEADER_ICON, intent.getIntExtra("header_icon", 0))
+            .putBoolean(LauncherWidgetTheme.PRESENT, true)
+            .apply()
+
+        val pendingResult = goAsync()
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                WidgetRefreshScheduler.updateAllProviders(context.applicationContext)
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 }
 

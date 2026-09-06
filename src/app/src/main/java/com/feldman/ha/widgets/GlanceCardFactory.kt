@@ -227,8 +227,7 @@ fun WithWidgetColors(theme: String = "auto", content: @Composable (WidgetColors)
             // readAppSchemeColors() above supplies the exact card colors instead — including the
             // seed-derived tint cardBackgroundColor() uses when dynamic color is off. There is no
             // stored theme preference to honour yet on this path, so the wallpaper palette stands.
-            val tintedBackground =
-                com.feldman.ha.ui.cards.CardBackgroundSetting.useSecondary(context)
+            val tintedBackground = com.feldman.motion.rememberExpressiveDesign()
             fun accentProvider(lightRes: Int, darkRes: Int): GlanceColorProvider {
                 val light = Color(context.getColor(lightRes))
                 val dark = Color(context.getColor(darkRes))
@@ -915,14 +914,15 @@ private fun widgetNoEnlarge(context: Context): Boolean =
 
 private fun readAppSchemeColors(context: Context): AppSchemeColors? {
     val p = context.getSharedPreferences("ha_prefs", Context.MODE_PRIVATE)
-    if (!p.getBoolean("widget_scheme_present", false)) return null
+    val launcherColors = p.getBoolean(LauncherWidgetTheme.PRESENT, false)
+    if (!launcherColors && !p.getBoolean("widget_scheme_present", false)) return null
     return AppSchemeColors(
-        background          = p.getInt("widget_scheme_background", 0),
-        onBackground        = p.getInt("widget_scheme_on_background", 0),
-        onBackgroundVariant = p.getInt("widget_scheme_on_background_variant", 0),
-        button              = p.getInt("widget_scheme_button", 0),
-        buttonOn            = p.getInt("widget_scheme_button_on", 0),
-        headerIcon          = p.getInt("widget_scheme_header_icon", 0),
+        background          = p.getInt(if (launcherColors) LauncherWidgetTheme.BACKGROUND else "widget_scheme_background", 0),
+        onBackground        = p.getInt(if (launcherColors) LauncherWidgetTheme.ON_BACKGROUND else "widget_scheme_on_background", 0),
+        onBackgroundVariant = p.getInt(if (launcherColors) LauncherWidgetTheme.ON_BACKGROUND_VARIANT else "widget_scheme_on_background_variant", 0),
+        button              = p.getInt(if (launcherColors) LauncherWidgetTheme.BUTTON else "widget_scheme_button", 0),
+        buttonOn            = p.getInt(if (launcherColors) LauncherWidgetTheme.BUTTON_ON else "widget_scheme_button_on", 0),
+        headerIcon          = p.getInt(if (launcherColors) LauncherWidgetTheme.HEADER_ICON else "widget_scheme_header_icon", 0),
     )
 }
 

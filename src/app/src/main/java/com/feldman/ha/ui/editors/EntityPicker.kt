@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -19,6 +20,9 @@ import com.feldman.ha.widgets.BUTTON_ACTIONABLE_DOMAINS
 import com.feldman.ha.widgets.buttonEntityAction
 import com.feldman.motion.rememberSymbolPainter
 import com.feldman.ha.ui.dashboard.FullScreenAddPage
+import com.feldman.ha.ui.pages.cardTypeIcon
+import com.feldman.ha.ui.pages.cardTypeLabel
+import com.feldman.ha.ui.pages.cardTypeColor
 
 /** Preset background swatches for the button card editor. null = use the theme default. */
 internal val BUTTON_CARD_PRESET_COLORS: List<Long?> = listOf(
@@ -47,20 +51,27 @@ fun EntityPickerDialog(
     allEntities: List<HAEntity>,
     onDismiss: () -> Unit,
     onPick: (String) -> Unit,
+    title: String = "Choose entity",
+    actionableOnly: Boolean = true,
+    useDialog: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     var query by remember { mutableStateOf("") }
 
     val filtered = remember(query, allEntities) {
-        val actionable = allEntities.filter { it.entity_id.split(".")[0] in BUTTON_ACTIONABLE_DOMAINS }
-        if (query.isBlank()) actionable
-        else actionable.filter { ent ->
+        val available = if (actionableOnly) {
+            allEntities.filter { it.entity_id.split(".")[0] in BUTTON_ACTIONABLE_DOMAINS }
+        } else {
+            allEntities
+        }
+        if (query.isBlank()) available
+        else available.filter { ent ->
             val friendly = ent.attributes["friendly_name"]?.toString() ?: ""
             friendly.contains(query, ignoreCase = true) || ent.entity_id.contains(query, ignoreCase = true)
         }
     }
 
-    FullScreenAddPage(title = "Choose entity", onClose = onDismiss) {
+    FullScreenAddPage(title = title, onClose = onDismiss, useDialog = useDialog) {
         OutlinedTextField(
             value = query, onValueChange = { query = it },
             placeholder = { Text("Search entities...") },
@@ -81,6 +92,7 @@ fun EntityPickerDialog(
             items(filtered, key = { it.entity_id }) { ent ->
                 val domain = ent.entity_id.split(".")[0]
                 val friendly = ent.attributes["friendly_name"]?.toString() ?: ent.entity_id
+                val typeColor = Color(cardTypeColor(domain))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -89,6 +101,21 @@ fun EntityPickerDialog(
                         .padding(vertical = 8.dp, horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(typeColor.copy(alpha = 0.1f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            rememberSymbolPainter(cardTypeIcon(domain)),
+                            contentDescription = domain,
+                            tint = typeColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(friendly, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
                             color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -98,10 +125,10 @@ fun EntityPickerDialog(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(scheme.primary.copy(alpha = 0.12f))
+                            .background(typeColor.copy(alpha = 0.15f))
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
-                        Text(domain, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = scheme.primary)
+                        Text(cardTypeLabel(domain), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = typeColor)
                     }
                 }
             }

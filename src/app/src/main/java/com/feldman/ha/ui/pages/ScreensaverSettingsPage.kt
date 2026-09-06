@@ -34,7 +34,13 @@ fun ScreensaverSettingsPage(onBack: () -> Unit) {
     SettingsScaffold(
         title = "Screensaver",
         scaffoldModifier = Modifier.fillMaxSize(),
-        topBar = { SettingsTopBar("Screensaver", onBack) }
+        topBar = {
+            SettingsTopBar(
+                title = "Screensaver",
+                onBack = onBack,
+                chromeColor = SettingsCategoryColor.SCREENSAVER.container(isDark)
+            )
+        }
     ) {
         title("Dashboard")
         section {

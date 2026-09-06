@@ -1,71 +1,26 @@
 package com.feldman.ha.ui.cards
 
-import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.dp
-import com.feldman.motion.ThemeRepository
+import com.feldman.motion.MotionThemeRepository
 import com.feldman.motion.isDarkTheme
+import com.feldman.motion.rememberExpressiveDesign
 import com.feldman.motion.themeColors
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.ktx.rememberDynamicScheme
+import kotlinx.coroutines.flow.combine
 
 /** Corner radius shared by every in-app card surface (and its selection border/drag shapes). */
 val CARD_CORNER_RADIUS = 32.dp
-
-/**
- * App-wide choice of card and widget background:
- * the system secondary accent palette (tinted, the default) or surfaceContainer (neutral).
- */
-object CardBackgroundSetting {
-    private const val PREF_KEY = "card_bg_secondary"
-
-    // Bumped on change so composables that read the setting recompose live
-    // (SharedPreferences alone wouldn't trigger recomposition).
-    private val revision = mutableIntStateOf(0)
-
-    fun useSecondary(context: Context): Boolean {
-        revision.intValue // snapshot read → subscribers recompose when the setting changes
-        return context.getSharedPreferences("ha_prefs", Context.MODE_PRIVATE)
-            .getBoolean(PREF_KEY, true)
-    }
-
-    fun setUseSecondary(context: Context, value: Boolean) {
-        context.getSharedPreferences("ha_prefs", Context.MODE_PRIVATE)
-            .edit().putBoolean(PREF_KEY, value).apply()
-        revision.intValue++
-    }
-}
-
-/**
- * Toggleable preference for the Expressive 40% primaryContainer tinted header canvas
- * and rounded inset content sheet layout.
- */
-object ExpressiveCanvasSetting {
-    private const val PREF_KEY = "expressive_canvas_enabled"
-    private val revision = mutableIntStateOf(0)
-
-    fun isEnabled(context: Context): Boolean {
-        revision.intValue
-        return CardBackgroundSetting.useSecondary(context) &&
-            context.getSharedPreferences("ha_prefs", Context.MODE_PRIVATE)
-                .getBoolean(PREF_KEY, true)
-    }
-
-    fun setEnabled(context: Context, value: Boolean) {
-        context.getSharedPreferences("ha_prefs", Context.MODE_PRIVATE)
-            .edit().putBoolean(PREF_KEY, value).apply()
-        revision.intValue++
-    }
-}
 
 /**
  * Optional host override of the card surface. The Clock standby screensaver renders cards
@@ -80,6 +35,24 @@ data class CardSurface(
 
 val LocalCardSurfaceOverride = androidx.compose.runtime.compositionLocalOf<CardSurface?> { null }
 
+data class CardPalettePreferences(
+    val dynamicColor: Boolean,
+    val themeColorIndex: Int,
+    val vibrantPalette: Boolean
+)
+
+val LocalCardPalettePreferences = staticCompositionLocalOf<CardPalettePreferences?> { null }
+
+@Composable
+fun rememberCardPalettePreferences(): CardPalettePreferences? {
+    val context = LocalContext.current
+    val repository = remember(context) { MotionThemeRepository(context) }
+    val preferences by remember(repository) {
+        combine(repository.dynamicColor, repository.themeColor, repository.tintPalette, ::CardPalettePreferences)
+    }.collectAsState(initial = null)
+    return preferences
+}
+
 /**
  * False when the host cannot show popup windows correctly. The Clock screensaver visually
  * rotates the whole UI inside a portrait DreamService window; Popups/DropdownMenus open in
@@ -87,6 +60,17 @@ val LocalCardSurfaceOverride = androidx.compose.runtime.compositionLocalOf<CardS
  * fallbacks instead.
  */
 val LocalPopupsAllowed = androidx.compose.runtime.compositionLocalOf { true }
+
+/** Alarm actions a host can keep inside its own Compose window. */
+data class PhoneAlarmActions(
+    val showAlarms: () -> Unit,
+    val editNextAlarm: () -> Unit,
+    val disableNextAlarm: () -> Unit
+)
+
+/** In-process alarm controls supplied by hosts such as the standby DreamService. */
+val LocalPhoneAlarmActions =
+    androidx.compose.runtime.compositionLocalOf<PhoneAlarmActions?> { null }
 
 /**
  * A tone from the secondary palette the app is themed with.
@@ -101,21 +85,18 @@ val LocalPopupsAllowed = androidx.compose.runtime.compositionLocalOf { true }
  * from that seed instead, using the palette AppTheme builds the rest of the scheme from.
  */
 @Composable
-private fun secondaryTint(lightTone: Int, darkTone: Int, lightRes: Int, darkRes: Int): Color {
-    val context = LocalContext.current
-    val themeRepository = remember(context) { ThemeRepository(context) }
-    val dynamicColor by themeRepository.dynamicColor.collectAsState(initial = true)
+private fun secondaryTint(lightTone: Int, darkTone: Int, lightRes: Int, darkRes: Int, fallback: Color): Color {
+    val preferences = LocalCardPalettePreferences.current ?: rememberCardPalettePreferences()
+        ?: return fallback
     val dark = isDarkTheme()
 
-    if (dynamicColor) return colorResource(if (dark) darkRes else lightRes)
+    if (preferences.dynamicColor) return colorResource(if (dark) darkRes else lightRes)
 
-    val themeColorIndex by themeRepository.themeColor.collectAsState(initial = 0)
-    val vibrantPalette by themeRepository.tintPalette.collectAsState(initial = false)
-    val seedPair = themeColors[themeColorIndex.coerceIn(0, themeColors.lastIndex)]
+    val seedPair = themeColors[preferences.themeColorIndex.coerceIn(0, themeColors.lastIndex)]
     val scheme = rememberDynamicScheme(
         seedColor = if (dark) seedPair.dark else seedPair.light,
         isDark = dark,
-        style = if (vibrantPalette) PaletteStyle.Vibrant else PaletteStyle.TonalSpot,
+        style = if (preferences.vibrantPalette) PaletteStyle.Vibrant else PaletteStyle.TonalSpot,
         specVersion = ColorSpec.SpecVersion.SPEC_2025
     )
     return Color(scheme.secondaryPalette.tone(if (dark) darkTone else lightTone))
@@ -125,11 +106,12 @@ private fun secondaryTint(lightTone: Int, darkTone: Int, lightRes: Int, darkRes:
 @Composable
 fun cardBackgroundColor(): Color =
     LocalCardSurfaceOverride.current?.let { return it.background } ?:
-    if (CardBackgroundSetting.useSecondary(LocalContext.current)) {
+    if (rememberExpressiveDesign()) {
         secondaryTint(
             lightTone = 100, darkTone = 20,
             lightRes = android.R.color.system_accent2_0,
-            darkRes = android.R.color.system_accent2_800
+            darkRes = android.R.color.system_accent2_800,
+            fallback = MaterialTheme.colorScheme.surfaceContainer
         )
     } else {
         MaterialTheme.colorScheme.surfaceContainer
@@ -139,13 +121,14 @@ fun cardBackgroundColor(): Color =
 @Composable
 fun cardButtonBackgroundColor(): Color =
     LocalCardSurfaceOverride.current?.let { return it.buttonBackground } ?:
-    if (CardBackgroundSetting.useSecondary(LocalContext.current)) {
+    if (rememberExpressiveDesign()) {
         // A step deeper than the tinted card background, so controls read as wells sunk into
         // the card — neutral surfaceVariant looks washed out here.
         secondaryTint(
             lightTone = 90, darkTone = 10,
             lightRes = android.R.color.system_accent2_100,
-            darkRes = android.R.color.system_accent2_900
+            darkRes = android.R.color.system_accent2_900,
+            fallback = MaterialTheme.colorScheme.secondaryContainer
         )
     } else {
         MaterialTheme.colorScheme.surfaceVariant

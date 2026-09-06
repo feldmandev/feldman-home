@@ -15,6 +15,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.feldman.ha.data.HAEntity
 import com.feldman.ha.R
+import com.feldman.motion.rememberExpressiveDesign
+import com.feldman.motion.MotionButton
+import com.feldman.motion.MotionButtonState
+import com.feldman.motion.rememberSymbolPainter
 
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -23,12 +27,13 @@ fun HomeAssistantTopBar(
     onShowCameras: () -> Unit,
     onShowSettings: () -> Unit,
     isCameraOpen: Boolean,
+    onEnterFullscreen: () -> Unit,
     edit: Boolean = false,
     editProgress: Float = if (edit) 1f else 0f,
     containerColor: Color? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val expressiveCanvas = com.feldman.ha.ui.cards.ExpressiveCanvasSetting.isEnabled(androidx.compose.ui.platform.LocalContext.current)
+    val expressiveCanvas = rememberExpressiveDesign()
     val modeProgress = editProgress.coerceIn(0f, 1f)
     val topBarContainerColor = containerColor ?: if (expressiveCanvas) {
         Color.Transparent
@@ -75,18 +80,33 @@ fun HomeAssistantTopBar(
             actionIconContentColor = actionContentColor
         ),
         actions = {
-            FilledIconButton(
+            val actionState = MotionButtonState(
+                backgroundColor = actionContainerColor,
+                contentColor = actionContentColor,
+                cornerRadius = 100f,
+                outlineWidth = 0.dp
+            )
+            MotionButton(
+                onClick = onEnterFullscreen,
+                icon = rememberSymbolPainter("fullscreen", grad = 100f, opsz = 28f, wght = 700),
+                modifier = Modifier.size(48.dp),
+                width = 48.dp,
+                height = 48.dp,
+                iconSize = 24.dp,
+                contentPadding = PaddingValues(0.dp),
+                defaultState = actionState
+            )
+            Spacer(Modifier.width(6.dp))
+            MotionButton(
                 onClick = onShowSettings,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = actionContainerColor,
-                    contentColor = actionContentColor
-                )
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_settings),
-                    contentDescription = "Settings"
-                )
-            }
+                icon = rememberSymbolPainter("settings"),
+                modifier = Modifier.size(48.dp),
+                width = 48.dp,
+                height = 48.dp,
+                iconSize = 24.dp,
+                contentPadding = PaddingValues(0.dp),
+                defaultState = actionState
+            )
         }
     )
 }
