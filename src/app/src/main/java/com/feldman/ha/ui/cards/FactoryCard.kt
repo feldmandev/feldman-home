@@ -334,6 +334,8 @@ fun FactoryCard(
         // Hide rows whose feature isn't supported by this entity (e.g. cover position slider when
         // SET_POSITION isn't in supported_features).
         if (!evaluateSupported(row.supportedIf, entity)) return@mapNotNull null
+        // ...and rows whose every control was filtered out, which would otherwise hold a blank row.
+        if (!rowRendersContent(row, entity)) return@mapNotNull null
 
         val visibilityConds = if (row is CustomFeatureRowSpec) {
             row.visibilityConditions
@@ -1708,6 +1710,23 @@ internal fun PickerRowSpec.styleChoice(config: Map<String, Any>): String? {
     val styleSpec = style ?: return null
     val chosen = config[styleSpec.configKey] as? String
     return chosen?.takeIf { choice -> styleSpec.options.any { it.id == choice } } ?: styleSpec.default
+}
+
+/**
+ * Whether this row will actually put something on screen for this entity.
+ *
+ * A row can pass its own `supportedIf` and still have every control inside it filtered out. The
+ * lock's actions row is the case that bites: its only button is OPEN, gated on supported_features
+ * bit 0, so on a lock that cannot open the door (lock.aqara_u200 reports supported_features 0) the
+ * row survives but renders nothing. The renderer bails out of it, yet the layout had already given
+ * it a full 50dp row — leaving a blank gap on the card and in its sheet, and sizing the card one
+ * row taller than it needs. Everything that counts rows has to agree with what will really be
+ * drawn.
+ */
+internal fun rowRendersContent(row: RowSpec, entity: HAEntity): Boolean = when (row) {
+    is ButtonsRowSpec -> row.buttons.any { evaluateSupported(it.supportedIf, entity) }
+    is PickerRowSpec -> pickerOptionsForEntity(row, entity).isNotEmpty()
+    else -> true
 }
 
 internal fun evaluateSupported(logic: SupportedLogic?, entity: HAEntity): Boolean {

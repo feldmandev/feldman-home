@@ -87,6 +87,7 @@ import com.feldman.ha.ui.cards.CardPresets
 import com.feldman.motion.rememberExpressiveDesign
 import com.feldman.motion.motionBottomSheetAnchor
 import com.feldman.ha.ui.cards.FactoryCard
+import com.feldman.ha.ui.cards.rowRendersContent
 import com.feldman.ha.ui.cards.LocalCardSurfaceOverride
 import com.feldman.ha.ui.cards.ClockAlarmBridgeController
 import com.feldman.ha.ui.cards.LocalPhoneAlarmActions
@@ -2231,6 +2232,7 @@ private fun cardMinimumSpanY(
 
         // Match the renderer and settings preview when filtering unsupported features.
         if (!evaluateSupported(row.supportedIf, entity)) return@count false
+        if (!rowRendersContent(row, entity)) return@count false
 
         // Evaluate visibility conditions for built-in features
         if (config != null && allEntities.isNotEmpty() && context != null) {
