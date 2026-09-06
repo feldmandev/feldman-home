@@ -2066,7 +2066,20 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
         run {
             val tappedOption = (spec.rows.find { it.id == rowId } as? PickerRowSpec)
                 ?.options?.find { it.id == value }
-            if (tappedOption?.confirm == true) {
+            // The same three ways an option can demand confirmation that the card honours. Reading
+            // only `confirm` meant a lock with no OPEN action — where Unlock IS the door-opening
+            // action, and the card therefore asks first — fired straight from the widget on a
+            // single tap. That is precisely the pocket-unlock this confirmation exists to prevent.
+            val requiresConfirmation = tappedOption != null && (
+                tappedOption.confirm ||
+                    tappedOption.confirmIfToggle?.let { toggleId ->
+                        prefs[booleanPreferencesKey("fact_toggle_$toggleId")]
+                            ?: spec.toggles.find { it.id == toggleId }?.defaultValue
+                            ?: false
+                    } == true ||
+                    tappedOption.confirmUnlessSupported?.let { !evaluateSupported(it, prefs) } == true
+                )
+            if (requiresConfirmation) {
                 val armed = prefs.safeString(FACT_PENDING_CONFIRM)
                 val armedAt = prefs[FACT_PENDING_CONFIRM_AT] ?: 0L
                 val elapsed = System.currentTimeMillis() - armedAt
