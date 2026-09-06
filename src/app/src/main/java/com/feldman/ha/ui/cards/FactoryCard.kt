@@ -422,7 +422,20 @@ fun FactoryCard(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-            verticalArrangement = if (visibleRows.isEmpty()) Arrangement.Center else Arrangement.SpaceBetween
+            // Rows sit under the header at a fixed gap, never spread to fill.
+            //
+            // This was SpaceBetween, which pushed every spare pixel into a single gap between the
+            // header and the controls. A card is almost never exactly as tall as its content — the
+            // height comes from a whole number of grid rows, and the owner can enlarge it — so
+            // that gap was arbitrary and moved whenever the card was resized. A one-row card like
+            // a light ended up looking pulled apart. Spare height now falls below the rows, where
+            // it reads as margin, and the card matches what the sheet already does with the very
+            // same rows.
+            verticalArrangement = if (visibleRows.isEmpty()) {
+                Arrangement.Center
+            } else {
+                Arrangement.spacedBy(8.dp)
+            }
         ) {
             BoxWithConstraints(
                 modifier = Modifier
