@@ -253,10 +253,30 @@ class MainActivity : ComponentActivity() {
                     }
 
                     val backStack = remember { DestBackStack(AppDest.Dashboard()) }
+                    // A sheet opened from a widget belongs to that tap, not to the app. It is a
+                    // back-stack destination like any other though, so it used to survive the app
+                    // being backgrounded — meaning the next launch came straight back to the same
+                    // sheet instead of the dashboard. Drop it when the app stops, but only when it
+                    // arrived from a widget: a sheet the user opened in-app is theirs to keep.
+                    var sheetCameFromWidget by remember { mutableStateOf(false) }
                     LaunchedEffect(widgetSheetRequestId) {
                         if (widgetSheetEntityId != null) {
+                            sheetCameFromWidget = true
                             backStack.navigateTop(AppDest.Dashboard())
                         }
+                    }
+                    val sheetLifecycleOwner = LocalLifecycleOwner.current
+                    DisposableEffect(sheetLifecycleOwner) {
+                        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_STOP && sheetCameFromWidget) {
+                                sheetCameFromWidget = false
+                                if (backStack.backStack.lastOrNull() is AppDest.EntitySheet) {
+                                    backStack.pop()
+                                }
+                            }
+                        }
+                        sheetLifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose { sheetLifecycleOwner.lifecycle.removeObserver(observer) }
                     }
                     val context = LocalContext.current
                     val cards_prefs = remember { context.getSharedPreferences("cards_prefs", MODE_PRIVATE) }
