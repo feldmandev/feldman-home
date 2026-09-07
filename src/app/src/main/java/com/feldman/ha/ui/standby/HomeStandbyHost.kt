@@ -129,13 +129,19 @@ fun HomeStandbyHost(
     )
     val orientation = remember(context) { HomeStandbyPreferences.orientation(context) }
     val configuration = LocalConfiguration.current
+    // Read from the configuration -- the window we were actually given -- not from the physical
+    // display. The dream now asks the system for its orientation, so when that request is honoured
+    // the window already matches the preference and this resolves to 0f, leaving no graphics-layer
+    // rotation in the tree. That matters beyond tidiness: Compose measures pointer velocity in
+    // untransformed window coordinates, so a rotated tree reports zero velocity for every gesture
+    // and nothing can fling. Where the request is refused this still rotates the content, which is
+    // the old behaviour rather than a blank screen.
     val rotation = remember(configuration.orientation, orientation) {
-        val display = context.resources.displayMetrics
         when {
             orientation == HomeStandbyOrientation.PORTRAIT &&
-                display.widthPixels > display.heightPixels -> -90f
+                configuration.orientation == Configuration.ORIENTATION_LANDSCAPE -> -90f
             orientation == HomeStandbyOrientation.LANDSCAPE &&
-                display.widthPixels < display.heightPixels -> 90f
+                configuration.orientation == Configuration.ORIENTATION_PORTRAIT -> 90f
             else -> 0f
         }
     }

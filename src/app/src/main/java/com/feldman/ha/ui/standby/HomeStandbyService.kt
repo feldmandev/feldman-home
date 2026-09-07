@@ -1,5 +1,6 @@
 package com.feldman.ha.ui.standby
 
+import android.content.pm.ActivityInfo
 import android.service.dreams.DreamService
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -62,6 +63,22 @@ class HomeStandbyService :
             dreamWindow.attributes = dreamWindow.attributes.apply {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                // Ask the system to turn the window, rather than turning the content inside it.
+                //
+                // The standby used to reach a forced orientation by rotating the whole Compose
+                // tree through a graphics layer. Compose tracks pointer velocity in untransformed
+                // window coordinates (PlatformVelocityTracker feeds the tracker
+                // originalEventPosition), so under that rotation a drag along a list's local Y ran
+                // along the window's X and every velocity came out as zero: lists dragged but never
+                // flung, and a released sheet settled with v=0 and sprang back.
+                //
+                // Positions are transformed correctly, so only velocity was wrong -- which is why
+                // it looked like scrolling worked and only the fling was missing.
+                screenOrientation = when (HomeStandbyPreferences.orientation(this@HomeStandbyService)) {
+                    HomeStandbyOrientation.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    HomeStandbyOrientation.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    HomeStandbyOrientation.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
             }
         }
 
