@@ -96,7 +96,7 @@ object WidgetDefinitions {
                             PickerOptionSpec("66", "Med", icon = R.drawable.ic_two, color = 0xFF31B8E5),
                             PickerOptionSpec("100", "High", icon = R.drawable.ic_three, color = 0xFF31B8E5),
                         ),
-                        supportedIf = SupportedLogic("percentage"),
+                        supportedIf = SupportedLogic("supported_features", bitmask = 1),
                         stateAliases = mapOf("off" to "0")
                     ),
                 ),
@@ -200,6 +200,7 @@ object WidgetDefinitions {
                 iconRes = null,
                 domain = "climate",
                 configureQuery = ConfigureQuery("climate."),
+                defaultRows = listOf("current_temperature", "temperature", "hvac_mode", "fan_mode"),
                 rows = listOf(
                     DataRowSpec("current_temperature", label = "Current", unit = "°C"),
                     CounterRowSpec("temperature", decIcon = "remove", incIcon = "add"),
@@ -358,7 +359,13 @@ object WidgetDefinitions {
                 iconRes = null,
                 domain = "light",
                 configureQuery = ConfigureQuery("light."),
+                defaultRows = listOf("brightness_pct", "hs_color", "color_temp", "power"),
                 rows = listOf(
+                    PickerRowSpec(
+                        id = "effect",
+                        options = emptyList(),
+                        supportedIf = SupportedLogic("supported_features", bitmask = 4)
+                    ),
                     PickerRowSpec(
                         id = "brightness_pct",
                         options = listOf(
@@ -366,6 +373,7 @@ object WidgetDefinitions {
                             PickerOptionSpec("50", "50%"),
                             PickerOptionSpec("100", "100%"),
                         ),
+                        supportedIf = SupportedLogic("supported_color_modes", containsAny = DIMMABLE_LIGHT_COLOR_MODES),
                         visibility = RowVisibility.WIDGET
                     ),
                     SliderRowSpec(
@@ -421,6 +429,11 @@ object WidgetDefinitions {
                             domain = "light",
                             service = "turn_on",
                             params = mapOf("entity_id" to "{entity}", "brightness_pct" to "{value}")
+                        ),
+                        "pick:effect" to ServiceCall(
+                            domain = "light",
+                            service = "turn_on",
+                            params = mapOf("entity_id" to "{entity}", "effect" to "{value}")
                         ),
                         "sheet:effect" to ServiceCall(
                             domain = "light",
@@ -706,6 +719,36 @@ object WidgetDefinitions {
                 )
             )
         )
+        WidgetRegistry.register(
+            key = "valve",
+            spec = WidgetSpec(
+                key = "valve",
+                title = "Valve",
+                iconRes = null,
+                domain = "valve",
+                configureQuery = ConfigureQuery("valve."),
+                rows = listOf(
+                    ButtonsRowSpec(
+                        id = "controls",
+                        buttons = listOf(
+                            WidgetButtonSpec("open", "Open", "water_drop", "open_valve", supportedIf = SupportedLogic("supported_features", bitmask = 1)),
+                            WidgetButtonSpec("stop", "Stop", "stop", "stop_valve", supportedIf = SupportedLogic("supported_features", bitmask = 8)),
+                            WidgetButtonSpec("close", "Close", "close", "close_valve", supportedIf = SupportedLogic("supported_features", bitmask = 2))
+                        )
+                    ),
+                    SliderRowSpec(
+                        id = "position",
+                        label = "Position",
+                        serviceOverride = "set_valve_position",
+                        paramName = "position",
+                        optimisticAttr = "current_position",
+                        supportedIf = SupportedLogic("supported_features", bitmask = 4)
+                    )
+                ),
+                haBindings = emptyList(),
+                actions = ServiceMap()
+            )
+        )
         // ── Sensor ───────────────────────────────
         WidgetRegistry.register(
             key = "sensor",
@@ -765,7 +808,13 @@ object WidgetDefinitions {
                 iconRes = null,
                 domain = "vacuum",
                 configureQuery = ConfigureQuery("vacuum."),
+                defaultRows = listOf("controls"),
                 rows = listOf(
+                    PickerRowSpec(
+                        id = "fan_speed",
+                        options = emptyList(),
+                        supportedIf = SupportedLogic("supported_features", bitmask = 32)
+                    ),
                     ButtonsRowSpec(
                         id = "controls",
                         buttons = listOf(
@@ -780,6 +829,11 @@ object WidgetDefinitions {
                 haBindings = emptyList<Binding>(),
                 actions = ServiceMap(
                     calls = mapOf(
+                        "pick:fan_speed" to ServiceCall(
+                            domain = "vacuum",
+                            service = "set_fan_speed",
+                            params = mapOf("entity_id" to "{entity}", "fan_speed" to "{value}")
+                        ),
                         "sheet:fan_speed" to ServiceCall(
                             domain = "vacuum",
                             service = "set_fan_speed",

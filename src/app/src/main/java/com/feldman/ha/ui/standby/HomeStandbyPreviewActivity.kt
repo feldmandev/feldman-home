@@ -3,13 +3,20 @@ package com.feldman.ha.ui.standby
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.feldman.motion.MotionTheme
 
 class HomeStandbyPreviewActivity : ComponentActivity() {
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            WindowInsetsControllerCompat(window, window.decorView)
+                .hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         requestedOrientation = when (HomeStandbyPreferences.orientation(this)) {
             HomeStandbyOrientation.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -25,7 +32,7 @@ class HomeStandbyPreviewActivity : ComponentActivity() {
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
-        setContent {
+        setContentView(StandbyContentView(this) {
             MotionTheme {
                 HomeStandbyHost(
                     onDismiss = ::finish,
@@ -33,6 +40,6 @@ class HomeStandbyPreviewActivity : ComponentActivity() {
                     allowEdit = true
                 )
             }
-        }
+        })
     }
 }

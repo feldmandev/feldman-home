@@ -345,7 +345,7 @@ fun HomePage(
     } == true
     LaunchedEffect(externalSheetRequestId, externalSheetEntityAvailable) {
         if (externalSheetEntityAvailable) {
-            onNavigate(AppDest.EntitySheet(externalSheetEntityId!!))
+            onNavigate(AppDest.EntitySheet(externalSheetEntityId!!, externalSheetRequestId))
             onExternalSheetOpened()
         }
     }
@@ -2247,12 +2247,15 @@ private fun cardMinimumSpanY(
     // Buttons also have no rows, but need a tappable minimum height.
     if (spec.style == CardStyle.BUTTON) return CARD_BUTTON_MIN_HEIGHT
     val removedRows = (config?.get("removed_rows") as? List<*>)?.filterIsInstance<String>()?.toSet() ?: emptySet()
+    val configuredRows = com.feldman.ha.widgets.configuredTileRows(
+        spec, (config?.get("row_order") as? List<*>)?.filterIsInstance<String>(), removedRows
+    )
     val visibleCardRows = spec.rows.count { row ->
-        if (row.visibility == RowVisibility.WIDGET || row.id in removedRows) return@count false
+        if (row.visibility == RowVisibility.WIDGET || row.id !in configuredRows) return@count false
 
         // Match the renderer and settings preview when filtering unsupported features.
         if (!evaluateSupported(row.supportedIf, entity)) return@count false
-        if (!rowRendersContent(row, entity)) return@count false
+        if (!rowRendersContent(row, entity, config.orEmpty())) return@count false
 
         // Evaluate visibility conditions for built-in features
         if (config != null && allEntities.isNotEmpty() && context != null) {

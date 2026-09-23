@@ -54,7 +54,9 @@ val writeNavGraphRobolectricRenderTest = tasks.register("writeNavGraphRobolectri
 tasks.matching {
     it.name == "kspDebugUnitTestKotlin" ||
         it.name == "compileDebugUnitTestKotlin" ||
-        it.name == "compileDebugUnitTestJavaWithJavac"
+        it.name == "compileDebugUnitTestJavaWithJavac" ||
+        it.name == "generateDebugUnitTestLintModel" ||
+        it.name == "lintAnalyzeDebugUnitTest"
 }.configureEach {
     dependsOn(writeNavGraphRobolectricRenderTest)
 }
@@ -260,6 +262,7 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)
     androidTestImplementation(libs.androidx.ui.test.junit4)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

@@ -21,11 +21,36 @@ import com.feldman.ha.api.HomeAssistantWebSocket
 import com.feldman.ha.api.getStoredWebSocket
 import com.feldman.ha.widgets.generated.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.drop
+
+internal class LatestWidgetStates {
+    private val states = linkedMapOf<String, com.feldman.ha.data.HAEntity>()
+
+    fun offer(entity: com.feldman.ha.data.HAEntity) {
+        states[entity.entity_id] = entity
+    }
+
+    fun isEmpty(): Boolean = states.isEmpty()
+
+    fun drain(): List<com.feldman.ha.data.HAEntity> = states.values.toList().also { states.clear() }
+}
 
 class WidgetSyncService : Service() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate +
+        CoroutineExceptionHandler { _, error ->
+            Log.e(TAG, "Widget sync task failed", error)
+            if (syncEnabled && retryJob?.isActive != true) {
+                retryJob = serviceScope.launch {
+                    delay(10_000L)
+                    retryJob = null
+                    ensureWebSocketConnected()
+                }
+            }
+        })
+    private var retryJob: Job? = null
     private var webSocket: HomeAssistantWebSocket? = null
     private var syncJob: Job? = null
+    @Volatile private var syncEnabled = false
     private var lastTickTime = 0L
     private var lastInstantRefreshTime = 0L
     private var lastSubscriptionRefresh = 0L
@@ -58,10 +83,23 @@ class WidgetSyncService : Service() {
         } catch (e: Exception) {
             WidgetSyncLogger.log(this, "Service: startForeground failed: ${e.message}")
         }
+        serviceScope.launch {
+            WidgetNetworkGate.networkVersion.drop(1).collect {
+                if (syncEnabled) {
+                    syncJob?.cancelAndJoin()
+                    webSocket?.disconnect()
+                    webSocket = null
+                    syncJob = null
+                    lastInstantRefreshTime = 0L
+                    ensureWebSocketConnected()
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_WAKE
+        if (action != ACTION_FORCE_UPDATE) syncEnabled = action != ACTION_SLEEP
         WidgetSyncLogger.log(this, "Service: onStartCommand (startId=$startId, action=$action)")
 
         when (action) {
@@ -121,14 +159,16 @@ class WidgetSyncService : Service() {
     }
 
     private fun ensureWebSocketConnected() {
+        if (!syncEnabled) return
         val now = System.currentTimeMillis()
 
         if (!WidgetNetworkGate.canAttemptForegroundNetwork(applicationContext, "service ensure")) {
             WidgetSyncLogger.log(applicationContext, "Service: WebSocket start delayed by network backoff; scheduling retry")
             // If the sync loop isn't running, schedule a single retry so we don't stay stuck.
-            if (syncJob?.isActive != true) {
-                serviceScope.launch {
+            if (syncJob?.isActive != true && retryJob?.isActive != true) {
+                retryJob = serviceScope.launch {
                     delay(30_000L)
+                    retryJob = null
                     ensureWebSocketConnected()
                 }
             }
@@ -175,29 +215,31 @@ class WidgetSyncService : Service() {
                 if (webSocket == null) {
                     WidgetSyncLogger.log(applicationContext, "Service: Initializing WebSocket for ${entityIds.size} entities")
                     Log.d(TAG, "Initializing WebSocket for ${entityIds.size} entities: $entityIds")
-                    webSocket = getStoredWebSocket(applicationContext, entityIds) { failure ->
-                        WidgetNetworkGate.reportFailure(applicationContext, failure, "service websocket")
+                    webSocket = withContext(Dispatchers.IO) {
+                        getStoredWebSocket(applicationContext, entityIds) { failure ->
+                            WidgetNetworkGate.reportFailure(applicationContext, failure, "service websocket")
+                        }
                     }
                 } else {
                     Log.d(TAG, "WebSocket already exists, skipping init")
                 }
 
                 // Event listener loop
-                val lastEntityUpdateTime = mutableMapOf<String, Long>()
+                val pendingEntities = LatestWidgetStates()
+                var trailingRefreshJob: Job? = null
                 launch {
                     Log.d(TAG, "SyncJob: Starting WebSocket listener")
                     try {
                         webSocket?.stateChanges?.collect { haEntity ->
-                            val now = System.currentTimeMillis()
-                            val lastUpdate = lastEntityUpdateTime[haEntity.entity_id] ?: 0L
-                            if (now - lastUpdate < 1000L) {
-                                // Log.v(TAG, "Throttling update for ${haEntity.entity_id}")
-                                return@collect
+                            pendingEntities.offer(haEntity)
+                            if (trailingRefreshJob?.isActive != true) {
+                                trailingRefreshJob = launch {
+                                    while (!pendingEntities.isEmpty()) {
+                                        delay(100L)
+                                        pendingEntities.drain().forEach { processEntityUpdate(it) }
+                                    }
+                                }
                             }
-                            lastEntityUpdateTime[haEntity.entity_id] = now
-                            
-                            Log.d(TAG, "SyncJob: Received state change for ${haEntity.entity_id}")
-                            processEntityUpdate(haEntity)
                         }
                     } catch (e: CancellationException) {
                         Log.d(TAG, "WebSocket listener cancelled")
@@ -209,8 +251,10 @@ class WidgetSyncService : Service() {
                         } else {
                             Log.e(TAG, "WebSocket collector failed", e)
                         }
-                        webSocket = null // Force re-init on next check
+                        webSocket?.disconnect()
+                        throw e
                     } finally {
+                        trailingRefreshJob?.cancel()
                         Log.d(TAG, "SyncJob: WebSocket listener terminated")
                     }
                 }
@@ -263,7 +307,10 @@ class WidgetSyncService : Service() {
             } catch (e: Exception) {
                 WidgetSyncLogger.log(applicationContext, "Service: Fatal loop error: ${e.message}")
                 delay(10_000)
-                syncJob = null // Allow restart
+                webSocket?.disconnect()
+                webSocket = null
+                syncJob = null
+                ensureWebSocketConnected()
             }
         }
     }
@@ -304,14 +351,6 @@ class WidgetSyncService : Service() {
                         if (isPrimary) {
                             mapHAEntityToPreferences(haEntity, spec, mutable)
                         } else if (isExtra) {
-                            haEntity.attributes.forEach { (k, v) ->
-                                val key = stringPreferencesKey("attr_$k")
-                                when (v) {
-                                    is Number -> mutable[key] = v.toString()
-                                    is String -> mutable[key] = v
-                                    is Boolean -> mutable[key] = v.toString()
-                                }
-                            }
                             spec.entityPickers.forEach { picker ->
                                 val savedEid = mutable[stringPreferencesKey("fact_extra_entity_${picker.id}")]
                                 if (savedEid == haEntity.entity_id) {

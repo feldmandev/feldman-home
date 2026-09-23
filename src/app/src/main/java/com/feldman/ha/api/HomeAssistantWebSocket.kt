@@ -22,10 +22,15 @@ class HomeAssistantWebSocket(
     private val onFailure: ((Throwable) -> Unit)? = null,
     label: String = "?"
 ) {
-    private companion object {
-        val sharedClient = OkHttpClient.Builder()
+    companion object {
+        private val sharedClient = OkHttpClient.Builder()
             .pingInterval(30, TimeUnit.SECONDS)
             .build()
+
+        internal fun resetConnections() {
+            sharedClient.dispatcher.cancelAll()
+            sharedClient.connectionPool.evictAll()
+        }
     }
 
     private val entityIds = initialEntityIds.toMutableList()

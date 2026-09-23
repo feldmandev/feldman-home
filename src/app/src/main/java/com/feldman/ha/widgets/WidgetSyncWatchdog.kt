@@ -2,24 +2,43 @@ package com.feldman.ha.widgets
 
 import android.content.Context
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
+import java.util.concurrent.TimeUnit
 
 class WidgetSyncWatchdog(context: Context, workerParams: WorkerParameters) : CoroutineWorker(context, workerParams) {
 
     override suspend fun doWork(): Result {
-        WidgetSyncLogger.log(applicationContext, "Watchdog: disabled; visible Glance sessions own refresh")
-        WidgetRefreshScheduler.cancel(applicationContext)
-        WidgetRefreshScheduler.stopWebSocket(applicationContext)
-        return Result.success()
+        if (!WidgetRefreshScheduler.hasWidgets(applicationContext)) return Result.success()
+        return try {
+            WidgetRegistry.init(applicationContext)
+            WidgetRefreshScheduler.startInProcessLoop(applicationContext)
+            updateFactoryWidgets(applicationContext, refreshFromApi = true)
+            Result.success()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            WidgetNetworkGate.reportFailure(applicationContext, e, "watchdog")
+            Result.retry()
+        }
     }
 
     companion object {
         private const val WORK_NAME = "WidgetSyncWatchdog"
 
         fun schedule(context: Context) {
-            cancel(context)
-            WidgetSyncLogger.log(context, "Watchdog: periodic check disabled")
+            if (!WidgetRefreshScheduler.hasWidgets(context)) {
+                cancel(context)
+                return
+            }
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<WidgetSyncWatchdog>(15, TimeUnit.MINUTES).build()
+            )
         }
 
         fun cancel(context: Context) {

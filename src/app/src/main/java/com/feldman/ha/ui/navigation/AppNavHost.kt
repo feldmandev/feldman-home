@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.adaptive.WindowAdaptiveInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.navigation3.runtime.NavEntryDecorator
@@ -47,14 +48,17 @@ fun AppNavHost(
             }
         }
         // The Motion host shares sheet state with the page blur and tap-origin effects.
-        MotionNavHost(
-            backStack = backStack,
-            destinations = destinations,
-            navigationState = navigationState,
-            modifier = modifier,
-            windowAdaptiveInfo = windowAdaptiveInfo,
-            additionalEntryDecorators = listOf(dashboardBackground)
-        )
+        // Each widget launch owns fresh sheet animations, including after a backgrounded exit.
+        key(LocalAppState.current.externalSheetRequestId) {
+            MotionNavHost(
+                backStack = backStack,
+                destinations = destinations,
+                navigationState = navigationState,
+                modifier = modifier,
+                windowAdaptiveInfo = windowAdaptiveInfo,
+                additionalEntryDecorators = listOf(dashboardBackground)
+            )
+        }
         return
     }
 

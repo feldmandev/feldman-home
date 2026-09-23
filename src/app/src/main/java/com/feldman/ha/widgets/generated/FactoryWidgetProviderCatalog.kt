@@ -10,6 +10,7 @@ enum class FactoryWidgetProviderCatalog(val widgetKey: String, val receiverClass
     LOCK("lock", "com.feldman.ha.widgets.generated.LockWidgetReceiver"),
     ALARM("alarm", "com.feldman.ha.widgets.generated.AlarmWidgetReceiver"),
     COVER("cover", "com.feldman.ha.widgets.generated.CoverWidgetReceiver"),
+    VALVE("valve", "com.feldman.ha.widgets.generated.ValveWidgetReceiver"),
     SENSOR("sensor", "com.feldman.ha.widgets.generated.SensorWidgetReceiver"),
     BINARY_SENSOR("binary_sensor", "com.feldman.ha.widgets.generated.Binary_sensorWidgetReceiver"),
     SWITCH("switch", "com.feldman.ha.widgets.generated.SwitchWidgetReceiver"),

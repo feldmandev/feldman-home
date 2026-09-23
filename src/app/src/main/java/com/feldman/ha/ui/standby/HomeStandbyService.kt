@@ -2,10 +2,12 @@ package com.feldman.ha.ui.standby
 
 import android.content.pm.ActivityInfo
 import android.service.dreams.DreamService
+import android.view.View
 import android.view.WindowManager
-import android.widget.FrameLayout
-import androidx.compose.ui.platform.ComposeView
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
@@ -63,17 +65,7 @@ class HomeStandbyService :
             dreamWindow.attributes = dreamWindow.attributes.apply {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                // Ask the system to turn the window, rather than turning the content inside it.
-                //
-                // The standby used to reach a forced orientation by rotating the whole Compose
-                // tree through a graphics layer. Compose tracks pointer velocity in untransformed
-                // window coordinates (PlatformVelocityTracker feeds the tracker
-                // originalEventPosition), so under that rotation a drag along a list's local Y ran
-                // along the window's X and every velocity came out as zero: lists dragged but never
-                // flung, and a released sheet settled with v=0 and sprang back.
-                //
-                // Positions are transformed correctly, so only velocity was wrong -- which is why
-                // it looked like scrolling worked and only the fling was missing.
+                // Prefer native window rotation; StandbyContentView handles fixed dream windows.
                 screenOrientation = when (HomeStandbyPreferences.orientation(this@HomeStandbyService)) {
                     HomeStandbyOrientation.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                     HomeStandbyOrientation.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -86,33 +78,33 @@ class HomeStandbyService :
         savedStateController.performRestore(null)
         lifecycleRegistry.currentState = Lifecycle.State.CREATED
 
-        val root = FrameLayout(this).apply {
+        val root = StandbyContentView(this) {
+            MotionTheme {
+                HomeStandbyHost(
+                    onDismiss = ::finish,
+                    isInteractive = true,
+                    allowEdit = false
+                )
+            }
+        }.apply {
             setViewTreeLifecycleOwner(this@HomeStandbyService)
             setViewTreeSavedStateRegistryOwner(this@HomeStandbyService)
             setViewTreeViewModelStoreOwner(this@HomeStandbyService)
         }
-        val content = ComposeView(this).apply {
-            setContent {
-                MotionTheme {
-                    HomeStandbyHost(
-                        onDismiss = ::finish,
-                        isInteractive = false,
-                        allowEdit = false
-                    )
-                }
-            }
-        }
-        root.addView(
-            content,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
         setContentView(root)
 
         lifecycleRegistry.currentState = Lifecycle.State.STARTED
         lifecycleRegistry.currentState = Lifecycle.State.RESUMED
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            window?.let {
+                WindowInsetsControllerCompat(it, it.decorView)
+                    .hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
     }
 
     override fun onDetachedFromWindow() {
@@ -124,3 +116,27 @@ class HomeStandbyService :
         super.onDetachedFromWindow()
     }
 }
+
+// Filter before Compose reads raw insets (including the sheet's height cap). Consuming padding
+// inside Compose alone does not cover those reads or the animation after Quick Settings closes.
+internal fun View.keepStandbyInsetsStable() {
+    ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+        insets.withoutStandbySystemBars()
+    }
+    ViewCompat.setWindowInsetsAnimationCallback(
+        this,
+        object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            override fun onProgress(
+                insets: WindowInsetsCompat,
+                runningAnimations: MutableList<WindowInsetsAnimationCompat>
+            ): WindowInsetsCompat = insets.withoutStandbySystemBars()
+        }
+    )
+}
+
+private fun WindowInsetsCompat.withoutStandbySystemBars(): WindowInsetsCompat =
+    WindowInsetsCompat.Builder(this)
+        .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.NONE)
+        .setInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars(), Insets.NONE)
+        .setVisible(WindowInsetsCompat.Type.systemBars(), false)
+        .build()

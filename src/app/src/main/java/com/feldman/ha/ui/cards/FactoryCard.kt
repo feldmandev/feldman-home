@@ -284,8 +284,7 @@ fun FactoryCard(
     
     val displayName = names[configKey] ?: entity.attributes["friendly_name"] as? String ?: entity.entity_id
     val removedRows = (config["removed_rows"] as? List<*>)?.filterIsInstance<String>()?.toSet() ?: emptySet()
-    val specRowIds = spec.rows.map { it.id }
-    val savedOrder = (config["row_order"] as? List<*>)?.filterIsInstance<String>()?.distinct().orEmpty()
+    val savedOrder = (config["row_order"] as? List<*>)?.filterIsInstance<String>()
     val customFeaturesConfig = (config["custom_features"] as? List<*>)?.filterIsInstance<Map<String, Any>>().orEmpty()
     @Suppress("UNCHECKED_CAST")
     val customRows = customFeaturesConfig.mapNotNull { cfg ->
@@ -304,10 +303,7 @@ fun FactoryCard(
         )
     }
     val customRowIds = customRows.map { it.id }
-    // Start from the saved order (filtered to rows that still exist), then append
-    // any built-in or custom rows missing from it. Falls back to full row order if nothing valid was saved.
-    val validRowIds = specRowIds + customRowIds
-    val rowOrder = (savedOrder.filter { it in validRowIds } + validRowIds.filter { it !in savedOrder }).distinct()
+    val rowOrder = configuredTileRows(spec, savedOrder, removedRows, customRowIds)
 
     val stateTemplate = config["state_template"] as? String
     val timerTicker = rememberTimerTicker(stateTemplate, entity, allEntities)
@@ -339,7 +335,7 @@ fun FactoryCard(
         // SET_POSITION isn't in supported_features).
         if (!evaluateSupported(row.supportedIf, entity)) return@mapNotNull null
         // ...and rows whose every control was filtered out, which would otherwise hold a blank row.
-        if (!rowRendersContent(row, entity)) return@mapNotNull null
+        if (!rowRendersContent(row, entity, config)) return@mapNotNull null
 
         val visibilityConds = if (row is CustomFeatureRowSpec) {
             row.visibilityConditions
@@ -532,9 +528,7 @@ private fun FactoryCardRow(
         is PickerRowSpec -> {
             val hiddenOptions = (config["picker_hidden:${row.id}"] as? List<*>)?.filterIsInstance<String>()?.toSet() ?: emptySet()
             val allOpts = pickerOptionsForEntity(row, entity)
-            val allOptIds = allOpts.map { it.id }
-            val visibleOptions = allOpts
-                .filter { !isPickerOptionHidden(row.id, it.id, hiddenOptions, allOptIds) }
+            val visibleOptions = configuredPickerOptions(row.id, allOpts, config)
             if (visibleOptions.isNotEmpty()) {
                 AppPickerRow(
                     row = row,
@@ -819,7 +813,8 @@ private fun AppPickerRow(
                                     val toggleVal = config[override.first] as? Boolean
                                         ?: spec.toggles.find { it.id == override.first }?.defaultValue
                                         ?: false
-                                    if (toggleVal) {
+                                    val toggle = spec.toggles.find { it.id == override.first }
+                                    if (toggleVal && evaluateSupported(toggle?.supportedIf, entity)) {
                                         effectiveAk = override.second
                                     }
                                 }
@@ -1631,6 +1626,8 @@ private fun pickerAttributeForRow(rowId: String): String? =
         "preset_mode" -> "preset_modes"
         "swing_mode" -> "swing_modes"
         "swing_horizontal_mode" -> "swing_horizontal_modes"
+        "effect" -> "effect_list"
+        "fan_speed" -> "fan_speed_list"
         else -> null
     }
 
@@ -1727,20 +1724,18 @@ internal fun PickerRowSpec.styleChoice(config: Map<String, Any>): String? {
  * row taller than it needs. Everything that counts rows has to agree with what will really be
  * drawn.
  */
-internal fun rowRendersContent(row: RowSpec, entity: HAEntity): Boolean = when (row) {
+internal fun rowRendersContent(row: RowSpec, entity: HAEntity, config: Map<String, Any>? = null): Boolean = when (row) {
     is ButtonsRowSpec -> row.buttons.any { evaluateSupported(it.supportedIf, entity) }
-    is PickerRowSpec -> pickerOptionsForEntity(row, entity).isNotEmpty()
+    is PickerRowSpec -> pickerOptionsForEntity(row, entity).let { options ->
+        (if (config == null) options else configuredPickerOptions(row.id, options, config)).isNotEmpty()
+    }
     else -> true
 }
 
 internal fun evaluateSupported(logic: SupportedLogic?, entity: HAEntity): Boolean {
     if (logic == null) return true
     val attr = entity.attributes[logic.attribute]
-    if (attr == null) {
-        if (logic.attribute == "supported_features") return true
-        if (entity.state in setOf("unavailable", "unknown", "offline")) return true
-        return false
-    }
+    if (attr == null) return false
     
     fun attributeAsList(): List<String> = when (attr) {
         is Iterable<*> -> attr.map { it.toString().lowercase() }
@@ -1761,7 +1756,7 @@ internal fun evaluateSupported(logic: SupportedLogic?, entity: HAEntity): Boolea
         val features = (attr as? Number)?.toInt()
             ?: (attr as? String)?.toIntOrNull()
             ?: (attr as? String)?.toDoubleOrNull()?.toInt()
-            ?: return true
+            ?: return false
         return (features and logic.bitmask) != 0
     }
     

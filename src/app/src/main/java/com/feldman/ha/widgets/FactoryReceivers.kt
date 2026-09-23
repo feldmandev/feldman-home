@@ -205,7 +205,9 @@ object WidgetRefreshScheduler {
 
     fun startInProcessLoop(context: Context) {
         val appCtx = context.applicationContext
+        if (!hasWidgets(appCtx)) return
         registerScreenReceiver(appCtx)
+        WidgetSyncWatchdog.schedule(appCtx)
         WidgetSyncLogger.log(appCtx, "Scheduler: startInProcessLoop → waking service")
         val wakeIntent = Intent(appCtx, WidgetSyncService::class.java).apply {
             action = WidgetSyncService.ACTION_WAKE
@@ -305,11 +307,13 @@ abstract class FactoryWidgetReceiver : GlanceAppWidgetReceiver() {
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
         Log.d("WidgetRefresh", "receiver[\$widgetKey]: onDisabled")
-        WidgetRefreshScheduler.cancel(context)
-        // All widgets of this type removed — fully stop the service (unlike screen-off
-        // which only sleeps it). The service's own getAllConfiguredEntityIds check will
-        // also stop it on next wake if no other widget types remain.
-        runCatching { context.stopService(Intent(context, WidgetSyncService::class.java)) }
+        if (!WidgetRefreshScheduler.hasWidgets(context)) {
+            WidgetRefreshScheduler.cancel(context)
+            WidgetSyncWatchdog.cancel(context)
+            runCatching { context.stopService(Intent(context, WidgetSyncService::class.java)) }
+        } else {
+            WidgetRefreshScheduler.reloadWebSocket(context)
+        }
     }
 }
 

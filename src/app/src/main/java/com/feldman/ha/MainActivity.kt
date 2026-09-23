@@ -513,7 +513,8 @@ class MainActivity : ComponentActivity() {
                     }
 
 
-                    LaunchedEffect(Unit) {
+                    val networkVersion by WidgetNetworkGate.networkVersion.collectAsState()
+                    LaunchedEffect(networkVersion) {
                         // Seed landscape list from prefs before first network hit.
                         if (selectedLandscape.isEmpty() && savedIdsLand.isNotEmpty()) {
                             selectedLandscape.addAll(savedIdsLand.map { id ->
@@ -529,6 +530,8 @@ class MainActivity : ComponentActivity() {
                                 loadFailed = false
                                 refreshDashboardSnapshot(savedIds)
                                 break
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 // First failure: silently retry once, immediately. A single instant
                                 // retry recovers most cold-start hiccups (DNS not ready yet, token
@@ -568,7 +571,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    LaunchedEffect(baseUrl, token, loading, lifecycleOwner) {
+                    LaunchedEffect(baseUrl, token, loading, lifecycleOwner, networkVersion) {
                         val hasAuth = token.isNotBlank() || HomeAssistantAuth.hasCredentials(context)
                         if (!hasAuth || baseUrl.isBlank() || loading) {
                             wsRef.value?.disconnect()

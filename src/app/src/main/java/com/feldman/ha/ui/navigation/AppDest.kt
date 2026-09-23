@@ -115,7 +115,7 @@ sealed class AppDest : Dest {
 
     @Serializable
     @Parcelize
-    data class EntitySheet(val entityId: String) : AppDest() {
+    data class EntitySheet(val entityId: String, val requestId: Int = 0) : AppDest() {
         @IgnoredOnParcel @Transient override val label = "Entity controls"
         @IgnoredOnParcel @Transient override val filledIcon = 0
         @IgnoredOnParcel @Transient override val outlineIcon = 0

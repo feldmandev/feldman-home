@@ -68,7 +68,8 @@ class AuthenticationActivity : FragmentActivity() {
                     }
                 }
                 
-                api.callService(domain, service, body)
+                val response = api.callService(domain, service, body)
+                if (!response.isSuccessful) throw retrofit2.HttpException(response)
                 Log.d("AuthAction", "Action performed: $domain/$service on $entityId with value=$value")
                 
                 val widgetKey = intent.getStringExtra("widget_key")
@@ -77,6 +78,9 @@ class AuthenticationActivity : FragmentActivity() {
                 }
             } catch (e: Exception) {
                 Log.e("AuthAction", "Action failed", e)
+                runOnUiThread {
+                    android.widget.Toast.makeText(this@AuthenticationActivity, "Action failed: ${e.localizedMessage}", android.widget.Toast.LENGTH_LONG).show()
+                }
             } finally {
                 runOnUiThread { finish() }
             }

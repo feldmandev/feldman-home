@@ -1,6 +1,5 @@
 package com.feldman.ha.ui.editors
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,56 +57,52 @@ fun PickerOptionsEditor(
         modifier = modifier.fillMaxWidth()
     ) { _, item, isDragging, visualIndex ->
         ReorderableItem {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .zIndex(if (isDragging) 100f else 0f)
-                    .graphicsLayer {
-                        if (isDragging) {
-                            scaleX = 1.03f
-                            scaleY = 1.03f
-                            shadowElevation = 16.dp.toPx()
-                        }
-                    }
-                    .clip(optionRowShape(items.size, visualIndex))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { onToggle(item.id) }
-                    .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+            com.feldman.motion.MotionCard(
+                position = featurePosition(visualIndex, items.size), contentPadding = 0.dp,
+                longPressMorphEnabled = false, selected = isDragging,
+                modifier = Modifier.zIndex(if (isDragging) 1f else 0f)
             ) {
-                Box(
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .draggableHandle(
-                            onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
-                        ),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .zIndex(if (isDragging) 100f else 0f)
+                        .graphicsLayer {
+                            if (isDragging) {
+                                scaleX = 1.03f
+                                scaleY = 1.03f
+                                shadowElevation = 16.dp.toPx()
+                            }
+                        }
+                        .clickable { onToggle(item.id) }
+                        .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
                 ) {
-                    Icon(
-                        rememberSymbolPainter("drag_handle"),
-                        contentDescription = "Reorder",
-                        tint = MaterialTheme.colorScheme.outline
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .draggableHandle(
+                                onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            rememberSymbolPainter("drag_handle"),
+                            contentDescription = "Reorder",
+                            tint = MaterialTheme.colorScheme.outline
+                        )
+                    }
+                    Checkbox(checked = !item.hidden, onCheckedChange = { onToggle(item.id) })
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = item.label,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (item.hidden) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurface
                     )
                 }
-                Checkbox(checked = !item.hidden, onCheckedChange = { onToggle(item.id) })
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = item.label,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (item.hidden) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.onSurface
-                )
             }
         }
     }
 }
-
-private fun optionRowShape(count: Int, visualIndex: Int): RoundedCornerShape =
-    when {
-        count <= 1 -> RoundedCornerShape(20.dp)
-        visualIndex == 0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
-        visualIndex == count - 1 -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
-        else -> RoundedCornerShape(4.dp)
-    }

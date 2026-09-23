@@ -1,5 +1,44 @@
 package com.feldman.ha.widgets
 
+/** A saved layout is an explicit selection, including an intentionally empty layout. */
+fun configuredTileRows(
+    spec: WidgetSpec,
+    savedOrder: List<String>?,
+    removed: Collection<String> = emptyList(),
+    customIds: List<String> = emptyList()
+): List<String> {
+    val known = spec.rows.map { it.id } + customIds
+    return (savedOrder ?: ((spec.defaultRows ?: spec.rows.map { it.id }) + customIds))
+        .distinct().filter { it in known && it !in removed }
+}
+
+fun defaultPickerOptionIds(rowId: String, availableIds: List<String>): List<String> =
+    availableIds.filter { id ->
+        val key = pickerOptionKey(rowId, id)
+        when (rowId) {
+            "hvac_mode" -> key in setOf("off", "cool", "heat")
+            "fan_mode" -> key in setOf("low", "medium_low", "medium", "medium_high", "high") ||
+                key.removeSuffix("%").toDoubleOrNull() != null
+            else -> true
+        }
+    }
+
+fun configuredPickerOptions(
+    rowId: String,
+    options: List<PickerOptionSpec>,
+    config: Map<String, Any>
+): List<PickerOptionSpec> {
+    val available = options.map { it.id }
+    val saved = (config["picker_visible:$rowId"] as? List<*>)?.filterIsInstance<String>()
+    val hidden = (config["picker_hidden:$rowId"] as? List<*>)?.filterIsInstance<String>()
+    val visible = saved ?: if (hidden != null) {
+        available.filter { !isPickerOptionHidden(rowId, it, hidden, available) }
+    } else defaultPickerOptionIds(rowId, available)
+    val keys = visible.map { pickerOptionKey(rowId, it) }.toSet()
+    val order = (config["picker_order:$rowId"] as? List<*>)?.filterIsInstance<String>().orEmpty()
+    return orderPickerOptions(rowId, options.filter { pickerOptionKey(rowId, it.id) in keys }, order)
+}
+
 private val FAN_MODE_ORDER = listOf(
     "auto",
     "off",
@@ -88,8 +127,14 @@ fun mergePickerOptions(
         }
     }
 
-    builtIns.forEach(::add)
-    dynamicIds.filter { it.isNotBlank() }.distinct().map(defaultFor).forEach(::add)
+    if (dynamicIds.isEmpty()) {
+        builtIns.forEach(::add)
+    } else {
+        dynamicIds.filter { it.isNotBlank() }.distinct().forEach { id ->
+            val template = builtIns.firstOrNull { pickerOptionKey(rowId, it.id) == pickerOptionKey(rowId, id) }
+            add(template?.copy(id = id, supportedIf = null) ?: defaultFor(id))
+        }
+    }
 
     if (rowId != "fan_mode") return merged
 

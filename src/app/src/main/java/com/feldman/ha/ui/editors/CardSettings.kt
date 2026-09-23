@@ -19,6 +19,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -273,16 +275,13 @@ fun FactoryCardSettings(
     var visibleRows by remember(entity.entity_id, config) {
         val allCustomIds = (config["custom_features"] as? List<*>)?.filterIsInstance<Map<String, Any>>().orEmpty()
             .mapNotNull { (it["id"] as? String)?.takeIf(String::isNotBlank) }
-        val visible = allRowIds.filter { it !in savedRemoved } + allCustomIds
-        val ordered = if (savedOrder.isNotEmpty()) {
-            val validIds = (allRowIds + allCustomIds).toSet()
-            (savedOrder.filter { it in validIds }.distinct() + visible.filter { it !in savedOrder }).distinct()
-        } else visible
+        val ordered = configuredTileRows(spec, savedOrder.takeIf { config.containsKey("row_order") }, savedRemoved, allCustomIds)
+            .filter { config.containsKey("row_order") || it in allRowIds || it in allCustomIds }
         mutableStateOf(ordered)
     }
 
     var removedRows by remember(entity.entity_id, config) {
-        mutableStateOf(savedRemoved.filter { it in allRowIds })
+        mutableStateOf(allRowIds.filter { it !in visibleRows })
     }
 
     // Chosen presentation per row, for rows whose spec offers more than one. Kept beside
@@ -454,9 +453,6 @@ fun FactoryCardSettings(
     val previewNames   = remember(name) { mapOf(entity.entity_id to name) }
 
     val scope = rememberCoroutineScope()
-
-    var featuresExpanded by remember { mutableStateOf(true) }
-    var showAddFeature   by remember { mutableStateOf(false) }
     var editingRowId     by remember { mutableStateOf<String?>(null) }
     var showCustomFeatureEditor by remember(entity.entity_id) { mutableStateOf(false) }
     var customFeatureEditorId by remember(entity.entity_id) { mutableStateOf<String?>(null) }
@@ -468,7 +464,7 @@ fun FactoryCardSettings(
     fun saveCurrentSettings() {
         names[entity.entity_id] = name.trim()
         saveNames()
-        val newConfig = config.toMutableMap()
+        val newConfig = (configs[entity.entity_id] ?: config).toMutableMap()
         if (isButton) {
             newConfig["label"] = btnLabel.trim()
             newConfig["icon"] = btnIcon.trim().ifBlank { "bolt" }
@@ -511,6 +507,10 @@ fun FactoryCardSettings(
         pickerHidden.forEach { (rowId, hidden) ->
             newConfig["picker_hidden:$rowId"] = hidden.toList()
         }
+        spec.rows.filterIsInstance<PickerRowSpec>().forEach { row ->
+            val options = pickerOptionsForEntity(row, entity)
+            newConfig["picker_visible:${row.id}"] = configuredPickerOptions(row.id, options, newConfig).map { it.id }
+        }
         rowStyles.forEach { (rowId, style) ->
             spec.rows.filterIsInstance<PickerRowSpec>()
                 .find { it.id == rowId }?.style?.let { newConfig[it.configKey] = style }
@@ -531,16 +531,10 @@ fun FactoryCardSettings(
         val latestCustomIds = latestCustomFeatures.mapNotNull { (it["id"] as? String)?.takeIf(String::isNotBlank) }
         val latestSavedRemoved = (latestConfig["removed_rows"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
         val latestSavedOrder = (latestConfig["row_order"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-        val visible = allRowIds.filter { it !in latestSavedRemoved } + latestCustomIds
-
         customFeatures = latestCustomFeatures
-        removedRows = latestSavedRemoved.filter { it in allRowIds }
-        visibleRows = if (latestSavedOrder.isNotEmpty()) {
-            val validIds = (allRowIds + latestCustomIds).toSet()
-            (latestSavedOrder.filter { it in validIds }.distinct() + visible.filter { it !in latestSavedOrder }).distinct()
-        } else {
-            visible.distinct()
-        }
+        visibleRows = configuredTileRows(spec, latestSavedOrder.takeIf { latestConfig.containsKey("row_order") }, latestSavedRemoved, latestCustomIds)
+            .filter { latestConfig.containsKey("row_order") || it in allRowIds || it in latestCustomIds }
+        removedRows = allRowIds.filter { it !in visibleRows }
         stateTemplate = latestConfig["state_template"] as? String ?: ""
         // Picker option visibility is edited on the separate options page, which writes
         // picker_hidden:* back to config. Reload it here too (rows were already synced above)
@@ -626,114 +620,28 @@ fun FactoryCardSettings(
 
 
 
-                        // ── Page Picker ───────────────────────────────────────────
-                        item {
-                            val pages = listOf("Config", "Layout")
-                            val scheme = MaterialTheme.colorScheme
-                            val pickerSpringSpec = remember {
-                                spring<Float>(
-                                    dampingRatio = 0.45f,
-                                    stiffness = 200f
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                pages.forEachIndexed { index, page ->
-                                    val isSelected = selectedPage == page
-                                    val isLeftEdge = (index == 0)
-                                    val isRightEdge = (index == pages.size - 1)
-
-                                    val animatedRadius by animateFloatAsState(
-                                        targetValue = if (isSelected) 26f else 13f,
-                                        animationSpec = pickerSpringSpec,
-                                        label = "PagePickerCorner"
-                                    )
-
-                                    val tl: androidx.compose.ui.unit.Dp
-                                    val tr: androidx.compose.ui.unit.Dp
-                                    val bl: androidx.compose.ui.unit.Dp
-                                    val br: androidx.compose.ui.unit.Dp
-                                    if (!isSelected) {
-                                        val r = animatedRadius.dp
-                                        tl = r; tr = r; bl = r; br = r
-                                    } else if (isLeftEdge) {
-                                        tl = 26.dp; tr = animatedRadius.dp; bl = 26.dp; br = 26.dp
-                                    } else if (isRightEdge) {
-                                        tl = animatedRadius.dp; tr = 26.dp; bl = 26.dp; br = 26.dp
-                                    } else {
-                                        val r = animatedRadius.dp
-                                        tl = r; tr = r; bl = r; br = r
-                                    }
-
-                                    val bgColor = if (isSelected) scheme.primary else scheme.surfaceVariant
-                                    val contentColor = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant
-
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(52.dp)
-                                            .clip(RoundedCornerShape(tl, tr, br, bl))
-                                            .background(bgColor)
-                                            .clickable { selectedPage = page },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = page,
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                color = contentColor,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 17.sp
-                                            )
+                        section {
+                            item(padding = 0.dp) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ITEM_SPACER)) {
+                                    listOf("Config", "Layout").forEach { page ->
+                                        MotionButton(
+                                            text = page, selected = selectedPage == page,
+                                            onClick = { selectedPage = page }, modifier = Modifier.weight(1f),
+                                            height = 52.dp, fontSize = 17.sp
                                         )
                                     }
                                 }
                             }
                         }
-
                         if (selectedPage == "Config") {
+                            title("Preview", modifier = Modifier.padding(bottom = 8.dp))
                             item {
                                 val configPreviewSpanX = if (isCurrentlyLandscape) effectiveSpanXLand else effectiveSpanX
                                 val configPreviewSpanY = if (isCurrentlyLandscape) effectiveSpanYLand else effectiveSpanY
-                                val configPreviewDisplaySpanY = cardLayoutDisplaySpanY(configPreviewSpanY, minSpanY)
                                 val configPreviewColumns = if (isCurrentlyLandscape) landscapeColumns else portraitColumns
                                 val previewHeight = cardLayoutPreviewHeight(configPreviewSpanY)
 
                                 Column(modifier = Modifier.padding(bottom = 4.dp)) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(bottom = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            "Preview",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.outline,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        SuggestionChip(
-                                            onClick = {},
-                                            label = {
-                                                Text(
-                                                    "${configPreviewSpanX}×${configPreviewDisplaySpanY}",
-                                                    style = MaterialTheme.typography.labelSmall
-                                                )
-                                            },
-                                            icon = {
-                                                Icon(
-                                                    rememberSymbolPainter("grid_view"),
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
-                                        )
-                                    }
-
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -764,6 +672,7 @@ fun FactoryCardSettings(
                             }
 
                             if (onRepickEntity != null) {
+                                title("Entity", modifier = Modifier.padding(bottom = 8.dp))
                                 section {
                                     item {
                                         Row(
@@ -814,6 +723,7 @@ fun FactoryCardSettings(
                             }
 
                             if (isButton) {
+                                title("General", modifier = Modifier.padding(bottom = 8.dp))
                                 // ── Label ─────────────────────────────────────────────
                                 section {
                                     item {
@@ -862,9 +772,9 @@ fun FactoryCardSettings(
                                             label = { Text("Icon (Material Symbol)") },
                                             singleLine = true,
                                             trailingIcon = {
-                                                IconButton(onClick = { showIconPicker = true }) {
-                                                    Icon(rememberSymbolPainter(btnIcon.ifBlank { "bolt" }), "Pick icon")
-                                                }
+                                                MotionButton(icon = btnIcon.ifBlank { "bolt" }, onClick = { showIconPicker = true },
+                                                    width = 48.dp, height = 48.dp,
+                                                    modifier = Modifier.semantics { contentDescription = "Pick icon" })
                                             },
                                             modifier = Modifier.fillMaxWidth(),
                                             shape = RoundedCornerShape(20.dp)
@@ -873,35 +783,21 @@ fun FactoryCardSettings(
                                 }
 
                                 // ── Action ────────────────────────────────────────────
-                                title("Action")
-                                item {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        listOf("entity" to "Entity", "service" to "Custom service").forEachIndexed { idx, (id, lbl) ->
-                                            val sel = btnMode == id
-                                            val shape = RoundedCornerShape(
-                                                topStart = if (idx == 0) 24.dp else 8.dp,
-                                                bottomStart = if (idx == 0) 24.dp else 8.dp,
-                                                topEnd = if (idx == 0) 8.dp else 24.dp,
-                                                bottomEnd = if (idx == 0) 8.dp else 24.dp
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f).height(46.dp)
-                                                    .clip(shape)
-                                                    .background(if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-                                                    .clickable { btnMode = id },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(lbl, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
-                                                    color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                title("Action", modifier = Modifier.padding(bottom = 8.dp))
+                                section {
+                                    item(padding = 0.dp) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ITEM_SPACER)) {
+                                            listOf("entity" to "Entity", "service" to "Custom service").forEach { (id, label) ->
+                                                MotionButton(
+                                                    text = label, selected = btnMode == id, onClick = { btnMode = id },
+                                                    modifier = Modifier.weight(1f), height = 48.dp, fontSize = 16.sp
+                                                )
                                             }
                                         }
                                     }
                                 }
                                 if (btnMode == "entity") {
+                                    title("Target", modifier = Modifier.padding(bottom = 8.dp))
                                     section {
                                         item {
                                             val ent = allEntities.find { it.entity_id == btnTarget }
@@ -974,7 +870,7 @@ fun FactoryCardSettings(
                                 }
 
                                 // ── Appearance ────────────────────────────────────────
-                                title("Appearance")
+                                title("Appearance", modifier = Modifier.padding(bottom = 8.dp))
                                 section {
                                     item(padding = 16.dp) {
                                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -982,7 +878,6 @@ fun FactoryCardSettings(
                                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text("Vertical layout", style = MaterialTheme.typography.bodyLarge)
-                                                    Text("Icon above label", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 }
                                                 Switch(checked = btnVertical, onCheckedChange = { btnVertical = it })
                                             }
@@ -1020,6 +915,7 @@ fun FactoryCardSettings(
                                     }
                                 }
                             } else if (isCamera) {
+                                title("General", modifier = Modifier.padding(bottom = 8.dp))
                                 section {
                                     item {
                                         OutlinedTextField(
@@ -1032,7 +928,7 @@ fun FactoryCardSettings(
                                     }
                                 }
 
-                                title("Snapshot refresh")
+                                title("Snapshot refresh", modifier = Modifier.padding(bottom = 8.dp))
                                 section {
                                     item(padding = 16.dp) {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1056,7 +952,7 @@ fun FactoryCardSettings(
                             } else if (isClock) {
                                 val selectedClockStyle = ClockFaceStyle.from(clockConfig[CLOCK_STYLE_KEY])
 
-                                title("Clock design")
+                                title("Clock design", modifier = Modifier.padding(bottom = 8.dp))
                                 section {
                                     item(padding = 16.dp) {
                                         androidx.compose.foundation.layout.FlowRow(
@@ -1083,7 +979,7 @@ fun FactoryCardSettings(
                                     }
                                 }
 
-                                title("Display")
+                                title("Display", modifier = Modifier.padding(bottom = 8.dp))
                                 section {
                                     item(padding = 16.dp) {
                                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1113,7 +1009,7 @@ fun FactoryCardSettings(
                                     }
                                 }
 
-                                title("Colors")
+                                title("Colors", modifier = Modifier.padding(bottom = 8.dp))
                                 section {
                                     item(padding = 16.dp) {
                                         Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -1149,7 +1045,7 @@ fun FactoryCardSettings(
                                     }
                                 }
 
-                                title("Clock appearance")
+                                title("Clock appearance", modifier = Modifier.padding(bottom = 8.dp))
                                 section {
                                     item(padding = 16.dp) {
                                         Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -1238,7 +1134,7 @@ fun FactoryCardSettings(
                                 }
 
                                 if (clockConfig[CLOCK_SHOW_DATE_KEY] as? Boolean != false) {
-                                    title("Day and date")
+                                    title("Day and date", modifier = Modifier.padding(bottom = 8.dp))
                                     section {
                                         item(padding = 16.dp) {
                                             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -1273,6 +1169,7 @@ fun FactoryCardSettings(
                                     }
                                 }
                             } else {
+                                title("General", modifier = Modifier.padding(bottom = 8.dp))
                                 // ── Name ─────────────────────────────────────────────────
                                 section {
                                     item {
@@ -1288,6 +1185,7 @@ fun FactoryCardSettings(
 
                                 // ── Alarm code (optional) ────────────────────────────────
                                 if (isAlarmEntity) {
+                                    title("Authentication", modifier = Modifier.padding(bottom = 8.dp))
                                     section {
                                         item {
                                             Column(modifier = Modifier.fillMaxWidth()) {
@@ -1315,7 +1213,7 @@ fun FactoryCardSettings(
                                 }
 
                                 // ── State Text Template ──────────────────────────────────
-                                title("State text")
+                                title("State text", modifier = Modifier.padding(bottom = 8.dp))
                                 section {
                                     item(padding = 16.dp) {
                                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1323,13 +1221,6 @@ fun FactoryCardSettings(
                                                 value = stateTemplate,
                                                 onValueChange = { stateTemplate = it },
                                                 label = "State text template"
-                                            )
-                                            Spacer(Modifier.height(10.dp))
-                                            Text(
-                                                text = "Placeholders like {state}, {name} or {attribute_name}. " +
-                                                    "Reference another entity with {sensor.temperature.state}.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
@@ -1407,12 +1298,11 @@ fun FactoryCardSettings(
                                                 shape = RoundedCornerShape(20.dp),
                                                 trailingIcon = {
                                                     if (otherEntityQuery.isNotEmpty()) {
-                                                        IconButton(onClick = {
+                                                        MotionButton(icon = "close", onClick = {
                                                             otherEntityQuery = ""
                                                             selectedOtherEntity = null
-                                                        }) {
-                                                            Icon(rememberSymbolPainter("close"), "Clear")
-                                                        }
+                                                        }, width = 48.dp, height = 48.dp,
+                                                            modifier = Modifier.semantics { contentDescription = "Clear search" })
                                                     }
                                                 }
                                             )
@@ -1492,6 +1382,7 @@ fun FactoryCardSettings(
                                 // ── Spec toggles ──────────────────────────────────────────
                                 val supportedToggles = spec.toggles.filter { evaluateSupported(it.supportedIf, entity) }
                                 if (supportedToggles.isNotEmpty()) {
+                                    title("Controls", modifier = Modifier.padding(bottom = 8.dp))
                                     section {
                                         supportedToggles.forEach { toggle ->
                                             switchItem(
@@ -1505,447 +1396,146 @@ fun FactoryCardSettings(
                                     }
                                 }
 
-                                // ── Features header (collapsible) ─────────────────────────
-                                item {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { featuresExpanded = !featuresExpanded }
-                                            .padding(horizontal = 4.dp, vertical = 12.dp)
-                                    ) {
-                                        Text(
-                                            "Features",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Icon(
-                                            painter = rememberSymbolPainter(if (featuresExpanded) "keyboard_arrow_up" else "keyboard_arrow_down"),
-                                            contentDescription = null
-                                        )
-                                    }
-                                }
-
-                                if (featuresExpanded) {
-                                    // ── Reorderable feature rows ──────────────────────────
-                                    item {
-                                        Box {
-                                            Spacer(Modifier.height(5.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(4.dp))
-                                            ) {
-                                                MotionReorderableColumn(
-                                                    list = visibleRows,
-                                                    onSettle = { from, to ->
-                                                        if (from != to) {
-                                                            visibleRows = visibleRows.toMutableList().also { l ->
-                                                                l.add(to, l.removeAt(from))
-                                                            }
-                                                        }
-                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    },
-                                                    onMove = {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    },
-                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) { _, rowId, isDragging, visualIndex ->
-                                                    MotionReorderableItem {
-                                                        val isPicker = spec.rows.filterIsInstance<PickerRowSpec>().any { it.id == rowId }
-                                                        val isCustom = rowId.startsWith("custom_")
-
-                                                        Row(
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .zIndex(if (isDragging) 100f else 0f)
-                                                                .graphicsLayer {
-                                                                    if (isDragging) {
-                                                                        scaleX = 1.03f
-                                                                        scaleY = 1.03f
-                                                                        shadowElevation = 16.dp.toPx()
-                                                                        shape = RoundedCornerShape(20.dp)
-                                                                        clip = false
-                                                                    }
-                                                                }
-                                                                .clip(featureRowShape(visibleRows.size, visualIndex))
-                                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                                                .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
-                                                        ) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .size(40.dp)
-                                                                    .draggableHandle(
-                                                                        onDragStarted = {
-                                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                        }
-                                                                    ),
-                                                                contentAlignment = Alignment.Center
-                                                            ) {
-                                                                Icon(
-                                                                    painter = rememberSymbolPainter("drag_handle"),
-                                                                    contentDescription = "Drag",
-                                                                    tint = MaterialTheme.colorScheme.outline
-                                                                )
-                                                            }
-                                                            // The same 48dp rounded icon chip the settings hub uses, so a
-                                                            // feature reads as the same kind of thing as a settings entry
-                                                            // rather than a bare line of text.
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .size(48.dp)
-                                                                    .clip(RoundedCornerShape(24.dp))
-                                                                    .background(
-                                                                        if (isCustom) MaterialTheme.colorScheme.tertiaryContainer
-                                                                        else MaterialTheme.colorScheme.secondaryContainer
-                                                                    ),
-                                                                contentAlignment = Alignment.Center
-                                                            ) {
-                                                                Icon(
-                                                                    painter = rememberSymbolPainter(
-                                                                        if (isCustom) "bolt" else rowSymbol(spec, rowId)
-                                                                    ),
-                                                                    contentDescription = null,
-                                                                    tint = if (isCustom) MaterialTheme.colorScheme.onTertiaryContainer
-                                                                    else MaterialTheme.colorScheme.onSecondaryContainer,
-                                                                    modifier = Modifier.size(24.dp)
-                                                                )
-                                                            }
-                                                            Spacer(Modifier.width(14.dp))
-                                                            Column(modifier = Modifier.weight(1f)) {
-                                                                Text(
-                                                                    if (isCustom) getCustomFeatureLabel(rowId) else rowDisplayName(spec, rowId),
-                                                                    fontSize = 16.sp,
-                                                                    fontWeight = FontWeight.Medium,
-                                                                    color = MaterialTheme.colorScheme.onSurface
-                                                                )
-                                                                Spacer(Modifier.height(2.dp))
-                                                                Text(
-                                                                    text = featureKindLabel(spec, rowId, isCustom),
-                                                                    fontSize = 14.sp,
-                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                                )
-                                                            }
-                                                            IconButton(onClick = {
-                                                                openCustomFeatureEditor(rowId)
-                                                            }) {
-                                                                Icon(
-                                                                    painter = rememberSymbolPainter("tune"),
-                                                                    contentDescription = "Edit options",
-                                                                    tint = MaterialTheme.colorScheme.primary
-                                                                )
-                                                            }
-                                                            IconButton(onClick = {
-                                                                visibleRows = visibleRows - rowId
-                                                                if (isCustom) {
-                                                                    customFeatures = customFeatures.filter { it["id"] != rowId }
-                                                                } else {
-                                                                    removedRows = listOf(rowId) + removedRows
-                                                                }
-                                                            }) {
-                                                                Icon(
-                                                                    painter = rememberSymbolPainter("delete"),
-                                                                    contentDescription = "Remove",
-                                                                    tint = MaterialTheme.colorScheme.error
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // ── Add feature ───────────────────────────────────────
-                                    item {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(top = 8.dp)
-                                        ) {
-                                            OutlinedButton(
-                                                onClick = { showAddFeature = true },
-                                                enabled = true,
-                                                modifier = Modifier.fillMaxWidth(),
-                                                shape = RoundedCornerShape(14.dp)
-                                            ) {
-                                                Icon(rememberSymbolPainter("add"), contentDescription = null)
-                                                Spacer(Modifier.width(8.dp))
-                                                Text("Add feature")
-                                            }
-                                            DropdownMenu(
-                                                expanded = showAddFeature,
-                                                onDismissRequest = { showAddFeature = false }
-                                            ) {
-                                                removedRows.toList().forEach { rowId ->
-                                                    DropdownMenuItem(
-                                                        text = { Text(rowDisplayName(spec, rowId)) },
-                                                        leadingIcon = {
-                                                            Icon(
-                                                                rememberSymbolPainter(rowSymbol(spec, rowId)),
-                                                                contentDescription = null
-                                                            )
-                                                        },
-                                                        onClick = {
-                                                            visibleRows = visibleRows + rowId
-                                                            removedRows = removedRows - rowId
-                                                            showAddFeature = false
-                                                        }
-                                                    )
-                                                }
-                                                if (removedRows.isNotEmpty()) {
-                                                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                                                }
-                                                DropdownMenuItem(
-                                                    text = { Text("Add Custom Feature") },
-                                                    leadingIcon = {
-                                                        Icon(
-                                                            rememberSymbolPainter("add_circle"),
-                                                            contentDescription = null
-                                                        )
-                                                    },
-                                                    onClick = {
-                                                        showAddFeature = false
-                                                        openCustomFeatureEditor(null)
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                }
+                                title("Features", modifier = Modifier.padding(bottom = 8.dp))
+                                TileFeaturesEditor(
+                                    rows = visibleRows, available = allRowIds,
+                                    label = { if (it.startsWith("custom_")) getCustomFeatureLabel(it) else rowDisplayName(spec, it) },
+                                    icon = { if (it.startsWith("custom_")) "bolt" else rowSymbol(spec, it) },
+                                    onMove = { from, to -> visibleRows = visibleRows.toMutableList().also { it.add(to, it.removeAt(from)) } },
+                                    onEdit = { openCustomFeatureEditor(it) },
+                                    onRemove = { id ->
+                                        visibleRows = visibleRows - id
+                                        if (id.startsWith("custom_")) customFeatures = customFeatures.filter { it["id"] != id }
+                                        else removedRows = (removedRows + id).distinct()
+                                    },
+                                    onAdd = { id -> visibleRows = (visibleRows + id).distinct(); removedRows = removedRows - id },
+                                    onAddCustom = { openCustomFeatureEditor(null) }
+                                )
                             }
                         }
                         if (selectedPage == "Layout") {
-                                title("Layout")
-
-                                    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-                                    val activeSpanX = if (isLandscape) effectiveSpanXLand else effectiveSpanX
-                                    val activeSpanY = if (isLandscape) effectiveSpanYLand else effectiveSpanY
-                                    val activeDisplaySpanY = cardLayoutDisplaySpanY(activeSpanY, minSpanY)
-                                    val activeColumns = if (isLandscape) landscapeColumns else portraitColumns
-                                    item {
-                                        val previewHeight = cardLayoutPreviewHeight(activeSpanY)
-
-                                        Column(modifier = Modifier.padding(bottom = 4.dp)) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(bottom = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    "Preview",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.outline,
-                                                    modifier = Modifier.weight(1f)
+                            var buttonLandscapeLayout by remember(isCurrentlyLandscape) { mutableStateOf(isCurrentlyLandscape) }
+                            val landscapeLayout = if (isButton) buttonLandscapeLayout else isCurrentlyLandscape
+                            val activeSpanX = if (landscapeLayout) effectiveSpanXLand else effectiveSpanX
+                            val activeSpanY = if (landscapeLayout) effectiveSpanYLand else effectiveSpanY
+                            val activeColumns = if (landscapeLayout) landscapeColumns else portraitColumns
+                            if (isButton) {
+                                title("Orientation", modifier = Modifier.padding(bottom = 8.dp))
+                                section {
+                                    item(padding = 0.dp) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ITEM_SPACER)) {
+                                            listOf(false to "Portrait", true to "Landscape").forEach { (landscape, label) ->
+                                                MotionButton(
+                                                    text = label, selected = landscapeLayout == landscape,
+                                                    onClick = { buttonLandscapeLayout = landscape }, modifier = Modifier.weight(1f),
+                                                    height = 48.dp, fontSize = 16.sp
                                                 )
-                                                SuggestionChip(
-                                                    onClick = {},
-                                                    label = {
-                                                        Text(
-                                                            "${activeSpanX}×${activeDisplaySpanY}",
-                                                            style = MaterialTheme.typography.labelSmall
-                                                        )
-                                                    },
-                                                    icon = {
-                                                        Icon(
-                                                            rememberSymbolPainter("grid_view"),
-                                                            contentDescription = null,
-                                                            modifier = Modifier.size(14.dp)
-                                                        )
-                                                    }
-                                                )
-                                            }
-
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .weight(activeSpanX.toFloat())
-                                                        .height(previewHeight)
-                                                        .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
-                                                ) {
-                                                    FactoryCard(
-                                                        entity = entity,
-                                                        spec = spec,
-                                                        api = api,
-                                                        scope = scope,
-                                                        names = previewNames,
-                                                        configs = previewConfigs,
-                                                        modifier = Modifier.fillMaxSize(),
-                                                        allEntities = allEntities,
-                                                        onUpdated = {}
-                                                    )
-                                                }
-                                                if (activeSpanX < activeColumns) {
-                                                    Spacer(Modifier.weight((activeColumns - activeSpanX).toFloat()))
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    section {
-                                        item(padding = 16.dp) {
-                                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                                if (!isCamera) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text("Default height", style = MaterialTheme.typography.bodyLarge)
-                                                            Text("Auto-fit height to row count", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                        }
-                                                        Switch(
-                                                            checked = if (isLandscape) isDefaultHeightLand else isDefaultHeight,
-                                                            onCheckedChange = { if (isLandscape) saveCardLayoutLand(nextDefaultHeight = it) else saveCardLayout(nextDefaultHeight = it) }
-                                                        )
-                                                    }
-                                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                                }
-                                                val density = LocalDensity.current
-                                                if (isLandscape) {
-                                                    CardLayoutEditor(
-                                                        spanX = effectiveSpanXLand,
-                                                        spanY = effectiveSpanYLand,
-                                                        columns = landscapeColumns,
-                                                        minSpanY = minSpanY,
-                                                        minSpanX = minSpanX,
-                                                        isDefaultHeight = if (isCamera) false else isDefaultHeightLand,
-                                                        onSpanXChange = { saveCardLayoutLand(nextSpanX = it) },
-                                                        onSpanYChange = {
-                                                            val diff = it - effectiveSpanYLand
-                                                            if (diff != 0) {
-                                                                saveCardLayoutLand(nextSpanY = it, nextDefaultHeight = false)
-                                                                scope.launch {
-                                                                    scrollState.scrollTo(scrollState.value + with(density) { ((diff * 29).dp).toPx().roundToInt() })
-                                                                }
-                                                            }
-                                                        }
-                                                    )
-                                                } else {
-                                                    CardLayoutEditor(
-                                                        spanX = effectiveSpanX,
-                                                        spanY = effectiveSpanY,
-                                                        columns = portraitColumns,
-                                                        minSpanY = minSpanY,
-                                                        minSpanX = minSpanX,
-                                                        isDefaultHeight = if (isCamera) false else isDefaultHeight,
-                                                        onSpanXChange = { saveCardLayout(nextSpanX = it) },
-                                                        onSpanYChange = {
-                                                            val diff = it - effectiveSpanY
-                                                            if (diff != 0) {
-                                                                saveCardLayout(nextSpanY = it, nextDefaultHeight = false)
-                                                                scope.launch {
-                                                                    scrollState.scrollTo(scrollState.value + with(density) { ((diff * 29).dp).toPx().roundToInt() })
-                                                                }
-                                                            }
-                                                        }
-                                                    )
-                                                }
                                             }
                                         }
                                     }
                                 }
-
+                            }
+                            title("Preview", modifier = Modifier.padding(bottom = 8.dp))
+                            item {
+                                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Box(
+                                        Modifier.weight(activeSpanX.toFloat()).height(cardLayoutPreviewHeight(activeSpanY))
+                                            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+                                    ) {
+                                        FactoryCard(
+                                            entity = entity, spec = spec, api = api, scope = scope,
+                                            names = previewNames, configs = previewConfigs,
+                                            modifier = Modifier.fillMaxSize(), allEntities = allEntities, onUpdated = {}
+                                        )
+                                    }
+                                    if (activeSpanX < activeColumns) Spacer(Modifier.weight((activeColumns - activeSpanX).toFloat()))
+                                }
+                            }
+                            title("Size", modifier = Modifier.padding(bottom = 8.dp))
+                            section {
+                                if (!isCamera) {
+                                    switchItem(
+                                        title = "Automatic height",
+                                        checked = if (landscapeLayout) isDefaultHeightLand else isDefaultHeight,
+                                        onCheckedChange = {
+                                            if (landscapeLayout) saveCardLayoutLand(nextDefaultHeight = it)
+                                            else saveCardLayout(nextDefaultHeight = it)
+                                        }
+                                    )
+                                }
+                                item(padding = 16.dp) {
+                                    CardLayoutEditor(
+                                        spanX = activeSpanX, spanY = activeSpanY, columns = activeColumns,
+                                        minSpanY = minSpanY, minSpanX = minSpanX,
+                                        isDefaultHeight = !isCamera && if (landscapeLayout) isDefaultHeightLand else isDefaultHeight,
+                                        onSpanXChange = {
+                                            if (landscapeLayout) saveCardLayoutLand(nextSpanX = it)
+                                            else saveCardLayout(nextSpanX = it)
+                                        },
+                                        onSpanYChange = {
+                                            if (landscapeLayout) saveCardLayoutLand(nextSpanY = it, nextDefaultHeight = false)
+                                            else saveCardLayout(nextSpanY = it, nextDefaultHeight = false)
+                                        }
+                                    )
+                                }
+                            }
+                        }
                             val canPinWidget = remember(entity.entity_id, isCamera) {
                                 !isCamera && com.feldman.ha.widgets.CardWidgetPinner.canPin(context, entity.entity_id)
                             }
                             if (canPinWidget) {
+                                title("Home screen", modifier = Modifier.padding(bottom = 8.dp))
+                                section {
+                                    item(padding = 0.dp) {
+                                        MotionButton(
+                                            text = "Add to home screen", icon = "widgets",
+                                            onClick = {
+                                                saveCurrentSettings()
+                                                val ok = com.feldman.ha.widgets.CardWidgetPinner.requestPin(context, entity.entity_id)
+                                                Toast.makeText(context, if (ok) "Choose where to place the widget" else "Widgets aren't supported here", Toast.LENGTH_SHORT).show()
+                                            },
+                                            modifier = Modifier.fillMaxWidth(), height = 56.dp, fontSize = 16.sp
+                                        )
+                                    }
+                                }
+                            }
+                            title("Saved setup", modifier = Modifier.padding(bottom = 8.dp))
+                            var presetSaved by remember(entity.entity_id) { mutableStateOf(false) }
+                            var presetName by remember(entity.entity_id) { mutableStateOf(name) }
+                            section {
                                 item {
-                                    Text(
-                                        "Home screen",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                    OutlinedTextField(
+                                        value = presetName, onValueChange = { presetName = it; presetSaved = false },
+                                        label = { Text("Preset name") }, singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
                                     )
                                 }
-                                section {
-                                    item(padding = 16.dp) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Text(
-                                                "Add this card to your home screen as a widget. Its name, features, order and options are carried over.",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Button(
-                                                onClick = {
-                                                    saveCurrentSettings()
-                                                    val ok = com.feldman.ha.widgets.CardWidgetPinner.requestPin(context, entity.entity_id)
-                                                    Toast.makeText(
-                                                        context,
-                                                        if (ok) "Choose where to place the widget" else "Widgets aren't supported here",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
-                                                },
-                                                modifier = Modifier.fillMaxWidth(),
-                                                shape = RoundedCornerShape(14.dp)
-                                            ) {
-                                                Icon(rememberSymbolPainter("widgets"), null, modifier = Modifier.size(20.dp))
-                                                Spacer(Modifier.width(8.dp))
-                                                Text("Add to home screen")
-                                            }
-                                        }
-                                    }
+                                item(padding = 0.dp) {
+                                    MotionButton(
+                                        text = if (presetSaved) "Saved" else "Save card setup",
+                                        icon = if (presetSaved) "bookmark_added" else "bookmark_add",
+                                        onClick = {
+                                            CardPresets.save(context, CardPresets.CardPreset(
+                                                id = java.util.UUID.randomUUID().toString(),
+                                                name = presetName.trim().ifBlank { name.trim().ifBlank { "Card" } },
+                                                sourceId = entity.entity_id, config = previewConfig
+                                            ))
+                                            presetSaved = true
+                                        },
+                                        modifier = Modifier.fillMaxWidth(), height = 56.dp, fontSize = 16.sp
+                                    )
                                 }
                             }
-
-                            item {
-                                Text(
-                                    "Saved setups",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                                )
-                            }
+                            title("Save", modifier = Modifier.padding(bottom = 8.dp))
                             section {
-                                item(padding = 16.dp) {
-                                    var presetSaved by remember(entity.entity_id) { mutableStateOf(false) }
-                                    var presetName by remember(entity.entity_id) { mutableStateOf(name) }
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Text(
-                                            "Save this card's setup to reuse it later — on another page, or from the \"Saved\" tab of the add-card picker in the Clock screensaver.",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        OutlinedTextField(
-                                            value = presetName,
-                                            onValueChange = {
-                                                presetName = it
-                                                presetSaved = false
-                                            },
-                                            label = { Text("Preset name") },
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(14.dp)
-                                        )
-                                        Button(
-                                            onClick = {
-                                                CardPresets.save(
-                                                    context,
-                                                    CardPresets.CardPreset(
-                                                        id = java.util.UUID.randomUUID().toString(),
-                                                        name = presetName.trim().ifBlank { name.trim().ifBlank { "Card" } },
-                                                        sourceId = entity.entity_id,
-                                                        config = previewConfig
-                                                    )
-                                                )
-                                                presetSaved = true
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(14.dp)
-                                        ) {
-                                            Icon(rememberSymbolPainter(if (presetSaved) "bookmark_added" else "bookmark_add"), null, modifier = Modifier.size(20.dp))
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(if (presetSaved) "Saved" else "Save card setup")
-                                        }
-                                    }
+                                item(padding = 0.dp) {
+                                    MotionButton(
+                                        text = "Save changes", icon = "check", onClick = { saveCurrentSettings(); onDismiss() },
+                                        modifier = Modifier.fillMaxWidth(), height = 56.dp, fontSize = 16.sp
+                                    )
                                 }
                             }
-
-                            item { Spacer(Modifier.height(128.dp)) }
+                            item { Spacer(Modifier.height(24.dp)) }
                         }
 
                         // Fullscreen editor overlays and the floating save dock are Box children,
@@ -2011,7 +1601,7 @@ fun FactoryCardSettings(
                                         featureId = customFeatureEditorId,
                                         onBack = { closeCustomFeatureEditor() },
                                         appState = appState,
-                                        showSaveDock = false,
+                                        showSaveDock = true,
                                         onSaveDockStateChange = { text, enabled, onSave ->
                                             customFeatureSaveText = text
                                             customFeatureSaveEnabled = enabled
@@ -2022,32 +1612,8 @@ fun FactoryCardSettings(
                             }
                         }
 
-                        // Contrast beneath the floating save dock, the same gradient the
-                        // navigation bar uses. Without it content scrolls straight into the dock
-                        // with nothing separating the two.
-                        if (editingRowId == null) BottomBarContrastOverlay(
-                            height = 104.dp,
-                            modifier = Modifier.align(Alignment.BottomCenter)
-                        )
-
-                        if (editingRowId == null) ConfigureCardSaveDock(
-                            pageScrollState = scrollState,
-                            text = when {
-                                showLabelEditor -> "Done"
-                                showCustomFeatureEditor -> customFeatureSaveText
-                                else -> "Save changes"
-                            },
-                            onSave = {
-                                when {
-                                    showLabelEditor -> showLabelEditor = false
-                                    showCustomFeatureEditor -> customFeatureSaveAction()
-                                    else -> {
-                                        saveCurrentSettings()
-                                        onDismiss()
-                                    }
-                                }
-                            },
-                            enabled = showLabelEditor || !showCustomFeatureEditor || customFeatureSaveEnabled,
+                        if (showLabelEditor) ConfigureCardSaveDock(
+                            text = "Done", onSave = { showLabelEditor = false },
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
                 }
@@ -2122,7 +1688,7 @@ private fun PickerOptionsEditorPage(
         topBar = { SettingsTopBar(title = pageTitle, onBack = onBack) }
     ) {
         picker.style?.let { style ->
-            title("Style")
+            title("Style", modifier = Modifier.padding(bottom = 8.dp))
             section {
                 style.options.forEach { option ->
                     choiceItem(
@@ -2136,7 +1702,7 @@ private fun PickerOptionsEditorPage(
         }
 
         if (selectedStyle != ROW_STYLE_TOGGLE) {
-            title("Visible options")
+            title("Visible options", modifier = Modifier.padding(bottom = 8.dp))
             section {
                 options.forEach { option ->
                     val key = pickerOptionKey(rowId, option.id)
@@ -2346,153 +1912,51 @@ internal fun CardLayoutEditor(
     onSpanYChange: (Int) -> Unit,
     minSpanX: Int = CARD_LAYOUT_MIN_WIDTH,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val railWidth = 88.dp
-    val controlGap = 8.dp
-    val previewHeight = 252.dp
     val heightMin = minSpanY.coerceIn(1, CARD_LAYOUT_MAX_HEIGHT)
-    // slider never reads 0: min-1 cards (buttons) map N → 2N-1 grid rows, others map N → 2N+1.
     val uiSpanOffset = if (heightMin <= 1) -1 else 1
     val uiSpanY = cardLayoutDisplaySpanY(spanY, minSpanY)
+    val uiMinSpanY = cardLayoutDisplaySpanY(heightMin, minSpanY)
     val uiMaxSpanY = (CARD_LAYOUT_MAX_HEIGHT - uiSpanOffset) / 2
-    val uiSliderMinSpanY = 0
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(scheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = rememberSymbolPainter("dashboard_customize"),
-                    contentDescription = null,
-                    tint = scheme.primary,
-                    modifier = Modifier.size(22.dp)
-                )
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.padding(start = 60.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Width", style = MaterialTheme.typography.bodyLarge)
+                Text("${spanX} / $columns", style = MaterialTheme.typography.labelLarge)
             }
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = "Card size",
-                style = MaterialTheme.typography.titleMedium,
-                color = scheme.onSurface,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = "${spanX}x$uiSpanY (of $columns cols)",
-                style = MaterialTheme.typography.labelLarge,
-                color = scheme.onSurfaceVariant
+            Slider(
+                value = spanX.toFloat(),
+                onValueChange = { onSpanXChange(it.roundToInt().coerceIn(minSpanX, columns)) },
+                valueRange = minSpanX.toFloat()..columns.toFloat(),
+                steps = (columns - minSpanX - 1).coerceAtLeast(0), modifier = Modifier.fillMaxWidth()
             )
         }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(68.dp),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            Spacer(Modifier.width(railWidth + controlGap))
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                LayoutValueBubble(spanX)
-                Spacer(Modifier.height(6.dp))
+        Column {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Height", style = MaterialTheme.typography.bodyLarge)
+                Text(if (isDefaultHeight) "Auto" else uiSpanY.toString(), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        Row(Modifier.fillMaxWidth().height(252.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.width(48.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
                 Slider(
-                    value = spanX.toFloat(),
-                    onValueChange = { value ->
-                        onSpanXChange(value.roundToInt().coerceIn(minSpanX, columns))
+                    value = uiSpanY.toFloat().coerceIn(uiMinSpanY.toFloat(), uiMaxSpanY.toFloat()),
+                    onValueChange = {
+                        val rows = it.roundToInt()
+                        onSpanYChange(if (rows == uiMinSpanY) heightMin else (rows * 2 + uiSpanOffset).coerceIn(heightMin, CARD_LAYOUT_MAX_HEIGHT))
                     },
-                    valueRange = 0f..columns.toFloat(),
-                    steps = (columns - 1).coerceAtLeast(0),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
+                    enabled = !isDefaultHeight, valueRange = uiMinSpanY.toFloat()..uiMaxSpanY.toFloat(),
+                    steps = (uiMaxSpanY - uiMinSpanY - 1).coerceAtLeast(0),
+                    modifier = Modifier.requiredWidth(252.dp).height(48.dp).graphicsLayer { rotationZ = 90f }
                 )
             }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(previewHeight),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(railWidth)
-                    .fillMaxHeight()
-            ) {
-                LayoutValueBubble(
-                    value = uiSpanY,
-                    modifier = Modifier.align(Alignment.CenterStart)
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .width(48.dp)
-                        .fillMaxHeight(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Slider(
-                        value = uiSpanY.toFloat(),
-                        onValueChange = { value ->
-                            val newSpanY = (value.roundToInt() * 2) + uiSpanOffset
-                            onSpanYChange(newSpanY.coerceIn(heightMin, CARD_LAYOUT_MAX_HEIGHT))
-                        },
-                        enabled = !isDefaultHeight,
-                        valueRange = uiSliderMinSpanY.toFloat()..uiMaxSpanY.toFloat(),
-                        steps = (uiMaxSpanY - uiSliderMinSpanY - 1).coerceAtLeast(0),
-                        modifier = Modifier
-                            .requiredWidth(previewHeight)
-                            .height(48.dp)
-                            .graphicsLayer { rotationZ = 90f }
-                    )
-                }
-            }
-
-            Spacer(Modifier.width(controlGap))
-
             CardLayoutGridPreview(
-                spanX = spanX,
-                spanY = uiSpanY,
-                maxSpanY = uiMaxSpanY,
-                columns = columns,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
+                spanX = spanX, spanY = uiSpanY, maxSpanY = uiMaxSpanY, columns = columns,
+                modifier = Modifier.weight(1f).fillMaxHeight()
             )
         }
     }
 }
-
-@Composable
-private fun LayoutValueBubble(
-    value: Int,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 0.dp,
-        modifier = modifier.size(44.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = value.toString(),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium
-            )
-        }
-    }
-}
-
 @Composable
 private fun CardLayoutGridPreview(
     spanX: Int,

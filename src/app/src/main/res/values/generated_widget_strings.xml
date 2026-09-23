@@ -18,6 +18,8 @@
     <string name="widget_desc_alarm">Home Assistant Alarm widget</string>
     <string name="widget_label_cover">Cover</string>
     <string name="widget_desc_cover">Home Assistant Cover widget</string>
+    <string name="widget_label_valve">Valve</string>
+    <string name="widget_desc_valve">Home Assistant Valve widget</string>
     <string name="widget_label_sensor">Sensor</string>
     <string name="widget_desc_sensor">Home Assistant Sensor widget</string>
     <string name="widget_label_binary_sensor">Binary Sensor</string>

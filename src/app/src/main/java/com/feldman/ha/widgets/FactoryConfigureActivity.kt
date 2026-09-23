@@ -1,5 +1,6 @@
 package com.feldman.ha.widgets
 
+import com.feldman.ha.ui.editors.TileFeaturesEditor
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
@@ -17,13 +18,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -132,14 +132,6 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                                             }
                                             if (state != null) mapHAEntityToPreferences(state, spec, this)
                                             extraStates.values.forEach { es ->
-                                                es.attributes.forEach { (k, v) ->
-                                                    val key = stringPreferencesKey("attr_$k")
-                                                    when (v) {
-                                                        is Number  -> this[key] = v.toString()
-                                                        is String  -> this[key] = v
-                                                        is Boolean -> this[key] = v.toString()
-                                                    }
-                                                }
                                                 spec.entityPickers.forEach { picker ->
                                                     val savedEid = this[stringPreferencesKey("fact_extra_entity_${picker.id}")]
                                                     if (savedEid == es.entity_id) {
@@ -190,7 +182,6 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
         ) -> Unit
     ) {
         val context = androidx.compose.ui.platform.LocalContext.current
-        val haptic = LocalHapticFeedback.current
         val themeRepository = remember(context) { MotionThemeRepository(context) }
         val motionLevel by themeRepository.motionLevel.collectAsState(initial = MotionLevel.MEDIUM)
 
@@ -203,6 +194,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
         var requireAuth by remember { mutableStateOf(false) }
         var widgetTheme by remember { mutableStateOf("auto") }
         var isLoading by remember { mutableStateOf(true) }
+        var configuredEntityId by remember { mutableStateOf<String?>(null) }
         val haPrefs = remember { context.getSharedPreferences("ha_prefs", android.content.Context.MODE_PRIVATE) }
         var noEnlarge by remember { mutableStateOf(haPrefs.getBoolean("widget_no_enlarge", false)) }
 
@@ -217,33 +209,15 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
 
         var editingRowId by remember { mutableStateOf<String?>(null) }
 
-        // ── Custom features (reuse the app card editor, backed by cards_prefs) ──
-        val cardsPrefs = remember { context.getSharedPreferences("cards_prefs", android.content.Context.MODE_PRIVATE) }
-        val cfgType = remember {
-            Types.newParameterizedType(
-                Map::class.java, String::class.java,
-                Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
-            )
-        }
+        // ── Custom features (shared editor, isolated widget draft) ──
         val cfListType = remember {
             Types.newParameterizedType(
                 List::class.java,
                 Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
             )
         }
-        val cardConfigs = remember {
-            mutableStateMapOf<String, Map<String, Any>>().apply {
-                cardsPrefs.getString("card_cfg_v2", null)
-                    ?.let { runCatching { Moshi.Builder().build().adapter<Map<String, Map<String, Any>>>(cfgType).fromJson(it) }.getOrNull() }
-                    ?.forEach { (k, v) -> put(k, v) }
-            }
-        }
-        fun persistCardConfigs() {
-            cardsPrefs.edit().putString(
-                "card_cfg_v2",
-                Moshi.Builder().build().adapter<Map<String, Map<String, Any>>>(cfgType).toJson(cardConfigs)
-            ).apply()
-        }
+        // Widget edits stay in this draft until the widget's Save action.
+        val cardConfigs = remember { mutableStateMapOf<String, Map<String, Any>>() }
         val customFeatures = remember(spec.key) { mutableStateListOf<Map<String, Any>>() }
         var showCustomFeatureEditor by remember { mutableStateOf(false) }
         var customFeatureEditorId by remember { mutableStateOf<String?>(null) }
@@ -278,7 +252,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                 names = mutableMapOf(),
                 configs = cardConfigs,
                 saveLayout = {},
-                saveConfigs = { persistCardConfigs() },
+                saveConfigs = {},
                 saveNames = {},
                 scaffoldPadding = PaddingValues(0.dp),
                 activeCardKey = null,
@@ -298,14 +272,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
             )
         }
 
-        // Pulls custom features for the selected entity out of the card config, seeding from the
-        // widget's own stored features the first time (so an imported widget stays editable).
-        //
-        // forceFromSeed = true  → existing widget being re-edited: ALWAYS initialize cards_prefs
-        //   from this widget's own DataStore state (even if empty, even if cards_prefs already has
-        //   features from a different widget or card for the same entity).
-        // forceFromSeed = false → new widget or post-editor refresh: use whatever is in cards_prefs
-        //   (allows seeding from the card's custom features for a brand-new widget).
+        // Seed this widget's draft from its saved features, then reuse it after editing.
         fun reloadCustomFeatures(seedFrom: String? = null, forceFromSeed: Boolean = false) {
             val eid = selected?.entity_id ?: return
             var cfg = cardConfigs[eid].orEmpty()
@@ -326,7 +293,6 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                     }
                 }
                 cardConfigs[eid] = cfg.toMutableMap().apply { put("custom_features", asMaps) }
-                persistCardConfigs()
                 list = asMaps
             }
             customFeatures.clear()
@@ -342,33 +308,8 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
 
         // ── Helpers ────────────────────────────────────────────────────────────
 
-        fun evaluateEntitySupport(logic: SupportedLogic?, entity: HAEntity?): Boolean {
-            if (logic == null) return true
-            val attrs = entity?.attributes ?: return true
-            val attrVal = attrs[logic.attribute]
-            if (attrVal == null) {
-                if (logic.attribute == "supported_features") return true
-                return false
-            }
-            if (logic.contains != null) {
-                val list = when (attrVal) {
-                    is List<*> -> attrVal.filterIsInstance<String>().map { it.lowercase() }
-                    is String  -> attrVal.split("|").map { it.trim().lowercase() }
-                    else -> emptyList()
-                }
-                return list.contains(logic.contains.lowercase())
-            }
-            if (logic.bitmask != null) {
-                val intVal = when (attrVal) {
-                    is Number -> attrVal.toInt()
-                    is String -> attrVal.toIntOrNull() ?: attrVal.toDoubleOrNull()?.toInt() ?: 0
-                    else -> 0
-                }
-                return (intVal and logic.bitmask) != 0
-            }
-            return true
-        }
-
+        fun evaluateEntitySupport(logic: SupportedLogic?, entity: HAEntity?): Boolean =
+            if (entity == null) logic == null else com.feldman.ha.ui.cards.evaluateSupported(logic, entity)
         fun supportedRows(entity: HAEntity?) = spec.rows.filter { evaluateEntitySupport(it.supportedIf, entity) }
 
         fun pickerAttribute(rowId: String): String? =
@@ -428,11 +369,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
             spec.rows.filterIsInstance<PickerRowSpec>().associate { picker ->
                 val hidden  = pickerHidden[picker.id].orEmpty()
                 val allIds = pickerIdsForEntity(selected, picker)
-                val ordered = normalizePickerOptionIds(
-                    picker.id,
-                    pickerOptionOrder[picker.id].orEmpty() + allIds,
-                    allIds
-                )
+                val ordered = orderPickerOptionIds(picker.id, allIds, pickerOptionOrder[picker.id].orEmpty())
                 val hiddenKeys = hidden.map { pickerOptionKey(picker.id, it) }.toSet()
                 picker.id to ordered.filter { pickerOptionKey(picker.id, it) !in hiddenKeys }
             }
@@ -482,20 +419,10 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                 val supported = supportedRows(selected).map { it.id }
                 val valid = supported + custom
                 rowOrder.clear()
-                if (savedRowOrder.isNotEmpty()) {
-                    // A removed row stays in savedRemoved; it must NOT be re-added to the reorderable
-                    // list, otherwise it both reappears as "added" and lives in rowOrder + removedRows
-                    // at once. Re-adding it later from the "Add feature" menu then duplicates it,
-                    // and the widget renders the same row twice. Keep rowOrder disjoint from removed.
-                    rowOrder.addAll(savedRowOrder.filter { it in valid && it !in savedRemoved }.distinct())
-                    supported.forEach { if (it !in rowOrder && it !in savedRemoved) rowOrder.add(it) }
-                    custom.forEach { if (it !in rowOrder) rowOrder.add(it) }
-                } else {
-                    rowOrder.addAll(supported)
-                    rowOrder.addAll(custom)
-                }
+                rowOrder.addAll(configuredTileRows(spec, savedRowOrder.takeIf { existingPrefs?.get(FACT_ROW_ORDER) != null }, savedRemoved, custom)
+                    .filter { existingPrefs?.get(FACT_ROW_ORDER) != null || it in valid })
                 removedRows.clear()
-                removedRows.addAll(savedRemoved.filter { it in supported })
+                removedRows.addAll(supported.filter { it !in rowOrder })
 
                 spec.rows.filterIsInstance<PickerRowSpec>().forEach { picker ->
                     val allIds = pickerIdsForEntity(selected, picker)
@@ -505,12 +432,11 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                         ?.map { it.trim() }
                         ?.filter { it.isNotBlank() }
                         ?.let { normalizePickerOptionIds(picker.id, it, allIds) }
-                    val ordered = if (savedVisibleRaw == null) allIds else buildList {
-                        addAll(savedVisible.orEmpty())
-                        allIds.forEach { if (it !in savedVisible.orEmpty()) add(it) }
-                    }
+                    val savedOrder = existingPrefs?.get(pickerOptionOrderKey(picker.id))
+                        ?.split("|")?.filter { it.isNotBlank() } ?: savedVisible.orEmpty()
+                    val ordered = orderPickerOptionIds(picker.id, allIds, savedOrder)
                     pickerOptionOrder[picker.id] = ordered
-                    pickerHidden[picker.id] = if (savedVisibleRaw == null) emptySet()
+                    pickerHidden[picker.id] = if (savedVisibleRaw == null) (allIds - defaultPickerOptionIds(picker.id, allIds).toSet()).toSet()
                         else allIds.toSet() - savedVisible.orEmpty().toSet()
                     allIds.forEach { optionId ->
                         existingPrefs?.get(pickerColorKey(picker.id, optionId))?.let { pickerColors[picker.id to optionId] = it }
@@ -518,6 +444,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                     }
                 }
 
+                configuredEntityId = selected?.entity_id
                 spec.toggles.forEach { toggle ->
                     val saved = existingPrefs?.get(
                         androidx.datastore.preferences.core.booleanPreferencesKey("fact_toggle_${toggle.id}")
@@ -531,30 +458,22 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
             }
         }
 
-        LaunchedEffect(selected?.entity_id) {
+        LaunchedEffect(selected?.entity_id, isLoading) {
+            if (isLoading || selected == null || selected?.entity_id == configuredEntityId) return@LaunchedEffect
+            configuredEntityId = selected?.entity_id
             reloadCustomFeatures()
             val custom = customIds()
             val supported = supportedRows(selected).map { it.id }
             val valid = supported + custom
-            val currentOrder = rowOrder.filter { it in valid }.distinct()
             rowOrder.clear()
-            rowOrder.addAll(currentOrder)
-            supported.forEach { if (it !in rowOrder && it !in removedRows) rowOrder.add(it) }
-            custom.forEach { if (it !in rowOrder) rowOrder.add(it) }
-            removedRows.removeAll { it !in supported }
-
-            spec.rows.filterIsInstance<PickerRowSpec>()
-                .filter { evaluateEntitySupport(it.supportedIf, selected) }
-                .forEach { picker ->
-                    val allIds = pickerIdsForEntity(selected, picker)
-                    val currentOpt = normalizePickerOptionIds(picker.id, pickerOptionOrder[picker.id].orEmpty(), allIds)
-                    pickerOptionOrder[picker.id] = buildList {
-                        addAll(currentOpt)
-                        allIds.forEach { if (it !in currentOpt) add(it) }
-                    }
-                    pickerHidden[picker.id] = pickerHidden[picker.id].orEmpty().filter { it in allIds }.toSet()
-                }
-
+            rowOrder.addAll(configuredTileRows(spec, null, customIds = custom).filter { it in valid })
+            removedRows.clear()
+            removedRows.addAll(supported.filter { it !in rowOrder })
+            spec.rows.filterIsInstance<PickerRowSpec>().forEach { picker ->
+                val allIds = pickerIdsForEntity(selected, picker)
+                pickerOptionOrder[picker.id] = allIds
+                pickerHidden[picker.id] = (allIds - defaultPickerOptionIds(picker.id, allIds).toSet()).toSet()
+            }
             if (selected != null) {
                 spec.entityPickers.forEach { picker ->
                     if (extraEntities[picker.id] == null) {
@@ -583,70 +502,44 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
             return
         }
 
-        // ── Picker options dialog (same as FactoryCardSettings) ───────────────
+        // ── Picker options (shared with the app tile editor) ───────────────
 
         editingRowId?.let { rowId ->
             val picker = spec.rows.filterIsInstance<PickerRowSpec>().find { it.id == rowId }
             if (picker != null) {
-                AlertDialog(
-                    onDismissRequest = { editingRowId = null },
-                    title = { Text(rowDisplayName(rowId)) },
-                    text = {
-                        Column {
-                            supportedPickerOptions(picker, selected).forEach { opt ->
-                                val hiddenKeys = pickerHidden[rowId].orEmpty().map { pickerOptionKey(rowId, it) }.toSet()
-                                val isHidden = pickerOptionKey(rowId, opt.id) in hiddenKeys
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            val cur = pickerHidden[rowId] ?: emptySet()
-                                            pickerHidden[rowId] = if (isHidden) {
-                                                cur.filter { pickerOptionKey(rowId, it) != pickerOptionKey(rowId, opt.id) }.toSet()
-                                            } else {
-                                                cur + opt.id
-                                            }
-                                        }
-                                        .padding(vertical = 10.dp)
-                                ) {
-                                    Checkbox(checked = !isHidden, onCheckedChange = null)
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(opt.label, modifier = Modifier.weight(1f))
-                                    if (opt.id != opt.label) {
-                                        Text(opt.id, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                                    }
-                                }
+                androidx.activity.compose.BackHandler { editingRowId = null }
+                MotionScaffold(
+                    topBar = { com.feldman.ha.ui.pages.SettingsTopBar(title = "Edit ${rowDisplayName(rowId)}", onBack = { editingRowId = null }) }
+                ) {
+                    title("Options", modifier = Modifier.padding(bottom = 8.dp))
+                    item {
+                        val options = orderPickerOptions(rowId, supportedPickerOptions(picker, selected), pickerOptionOrder[rowId].orEmpty())
+                        com.feldman.ha.ui.editors.PickerOptionsEditor(
+                            items = options.map { com.feldman.ha.ui.editors.PickerOptionItem(it.id, it.label, it.id in pickerHidden[rowId].orEmpty()) },
+                            onToggle = { id ->
+                                val hidden = pickerHidden[rowId].orEmpty()
+                                pickerHidden[rowId] = if (id in hidden) hidden - id else hidden + id
+                            },
+                            onMove = { from, to ->
+                                pickerOptionOrder[rowId] = options.map { it.id }.toMutableList().also { it.add(to, it.removeAt(from)) }
                             }
-                        }
-                    },
-                    confirmButton = { TextButton(onClick = { editingRowId = null }) { Text("Done") } }
-                )
+                        )
+                    }
+                }
+                return
             }
         }
-
         // ── Main settings UI ──────────────────────────────────────────────────
 
         Box(Modifier.fillMaxSize()) {
-            SettingsScaffold(
+            MotionScaffold(
                 topBar = {
-                    CenterAlignedTopAppBar(
-                        title = { Text("Configure ${spec.title}") },
-                        navigationIcon = {
-                            FilledIconButton(
-                                onClick = { finish() },
-                                colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surface,
-                                    contentColor = MaterialTheme.colorScheme.onSurface
-                                )
-                            ) { Icon(rememberSymbolPainter("arrow_back"), "Back") }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-                    )
+                    com.feldman.ha.ui.pages.SettingsTopBar(title = "Configure ${spec.title}", onBack = { finish() })
                 },
                 contentWindowInsets = WindowInsets(0.dp)
             ) {
 
+                title("General", modifier = Modifier.padding(bottom = 8.dp))
                 // ── Name ──────────────────────────────────────────────────────
                 section {
                     item {
@@ -660,6 +553,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                     }
                 }
 
+                title("State text", modifier = Modifier.padding(bottom = 8.dp))
                 // ── State template ────────────────────────────────────────────
                 section {
                     item {
@@ -671,13 +565,6 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                                 placeholder = { Text("Default (state)") },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(20.dp)
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "Use {state}, {name}, {attribute_name}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 4.dp)
                             )
                         }
                     }
@@ -696,160 +583,59 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                 }
 
                 // ── Toggles (spec settings) ───────────────────────────────────
-                if (spec.toggles.isNotEmpty()) {
+                val supportedToggles = spec.toggles.filter { evaluateEntitySupport(it.supportedIf, selected) }
+                if (supportedToggles.isNotEmpty()) {
+                    title("Controls", modifier = Modifier.padding(bottom = 8.dp))
                     section {
-                        spec.toggles.forEach { toggle ->
-                            item(padding = 16.dp) {
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                    if (toggle.icon != null) {
-                                        Icon(rememberSymbolPainter(toggle.icon), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                                        Spacer(Modifier.width(12.dp))
-                                    }
-                                    Text(toggle.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                                    Switch(
-                                        checked = toggles[toggle.id] ?: toggle.defaultValue,
-                                        onCheckedChange = { toggles[toggle.id] = it }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // ── Features (row order + visibility) ─────────────────────────
-                item {
-                    Text(
-                        "Features",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp)
-                    )
-                }
-                item {
-                    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(4.dp))) {
-                        ReorderableColumn(
-                            list = rowOrder.toList(),
-                            onSettle = { from, to ->
-                                if (from != to) {
-                                    val moved = rowOrder.removeAt(from)
-                                    rowOrder.add(to, moved)
-                                }
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            },
-                            onMove = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) { idx, rowId, isDragging, _ ->
-                            ReorderableItem {
-                                val isPickerRow = spec.rows.filterIsInstance<PickerRowSpec>().any { it.id == rowId }
-                                val rowCount = rowOrder.size
-                                val shape = when {
-                                    rowCount <= 1 -> RoundedCornerShape(20.dp)
-                                    idx == 0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
-                                    idx == rowCount - 1 -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
-                                    else -> RoundedCornerShape(4.dp)
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .zIndex(if (isDragging) 100f else 0f)
-                                        .graphicsLayer { if (isDragging) { scaleX = 1.03f; scaleY = 1.03f; shadowElevation = 16.dp.toPx() } }
-                                        .clip(shape)
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                        .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
-                                            .draggableHandle(onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }),
-                                        contentAlignment = Alignment.Center
-                                    ) { Icon(rememberSymbolPainter("drag_handle"), "Drag", tint = MaterialTheme.colorScheme.outline) }
-                                    Icon(rememberSymbolPainter(rowSymbol(rowId)), null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp).padding(end = 4.dp))
-                                    Text(rowDisplayName(rowId), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                                    val rowIsCustom = isCustom(rowId)
-                                    if (isPickerRow || rowIsCustom) {
-                                        IconButton(onClick = { if (rowIsCustom) openCustomFeatureEditor(rowId) else editingRowId = rowId }) {
-                                            Icon(rememberSymbolPainter(if (rowIsCustom) "edit" else "tune"), "Edit", tint = MaterialTheme.colorScheme.primary)
-                                        }
-                                    }
-                                    IconButton(onClick = {
-                                        rowOrder.remove(rowId)
-                                        if (rowIsCustom) {
-                                            customFeatures.removeAll { it["id"] == rowId }
-                                            selected?.entity_id?.let { eid ->
-                                                cardConfigs[eid] = cardConfigs[eid].orEmpty().toMutableMap().apply {
-                                                    put("custom_features", customFeatures.toList())
-                                                }
-                                                persistCardConfigs()
-                                            }
-                                        } else {
-                                            removedRows.add(rowId)
-                                        }
-                                    }) { Icon(rememberSymbolPainter("delete"), "Remove", tint = MaterialTheme.colorScheme.error) }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Add feature (restore hidden rows + add custom features)
-                item {
-                    var showAdd by remember { mutableStateOf(false) }
-                    Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                        OutlinedButton(onClick = { showAdd = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
-                            Icon(rememberSymbolPainter("add"), null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Add feature")
-                        }
-                        DropdownMenu(expanded = showAdd, onDismissRequest = { showAdd = false }) {
-                            removedRows.toList().forEach { rowId ->
-                                DropdownMenuItem(
-                                    text = { Text(rowDisplayName(rowId)) },
-                                    leadingIcon = { Icon(rememberSymbolPainter(rowSymbol(rowId)), null) },
-                                    onClick = {
-                                        rowOrder.add(rowId)
-                                        removedRows.remove(rowId)
-                                        showAdd = false
-                                    }
-                                )
-                            }
-                            if (removedRows.isNotEmpty()) HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                            DropdownMenuItem(
-                                text = { Text("Add Custom Feature") },
-                                leadingIcon = { Icon(rememberSymbolPainter("add_circle"), null) },
-                                onClick = {
-                                    showAdd = false
-                                    openCustomFeatureEditor(null)
-                                }
+                        supportedToggles.forEach { toggle ->
+                            switchItem(
+                                key = "toggle:${toggle.id}",
+                                title = toggle.label,
+                                checked = toggles[toggle.id] ?: toggle.defaultValue,
+                                onCheckedChange = { toggles[toggle.id] = it },
+                                icon = toggle.icon?.let { rememberSymbolPainter(it) }
                             )
                         }
                     }
                 }
-
+                title("Features", modifier = Modifier.padding(bottom = 8.dp))
+                TileFeaturesEditor(
+                        rows = rowOrder.toList(), available = supportedRows(selected).map { it.id },
+                        label = ::rowDisplayName, icon = ::rowSymbol,
+                        onMove = { from, to -> rowOrder.add(to, rowOrder.removeAt(from)) },
+                        onEdit = { if (isCustom(it)) openCustomFeatureEditor(it) else editingRowId = it },
+                        canEdit = { id -> isCustom(id) || spec.rows.any { row -> row.id == id && row is PickerRowSpec } },
+                        onRemove = { id ->
+                            rowOrder.remove(id)
+                            if (isCustom(id)) {
+                                customFeatures.removeAll { it["id"] == id }
+                                selected?.entity_id?.let { eid ->
+                                    cardConfigs[eid] = cardConfigs[eid].orEmpty() + ("custom_features" to customFeatures.toList())
+                                }
+                            }
+                            else if (id !in removedRows) removedRows.add(id)
+                        },
+                        onAdd = { id -> if (id !in rowOrder) rowOrder.add(id); removedRows.remove(id) },
+                        onAddCustom = { openCustomFeatureEditor(null) }
+                    )
                 // ── Widget settings ───────────────────────────────────────────
-                title("Widget")
+                title("Theme", modifier = Modifier.padding(bottom = 8.dp))
                 section {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Theme", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                            listOf("auto", "light", "dark").forEach { t ->
-                                FilterChip(
-                                    selected = widgetTheme == t,
-                                    onClick = { widgetTheme = t },
-                                    label = { Text(t.replaceFirstChar { it.uppercase() }) },
-                                    shape = RoundedCornerShape(12.dp)
-                                )
+                    item(padding = 0.dp) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ITEM_SPACER)) {
+                            listOf("auto" to "System", "light" to "Light", "dark" to "Dark").forEach { (value, label) ->
+                                MotionButton(text = label, selected = widgetTheme == value, onClick = { widgetTheme = value },
+                                    modifier = Modifier.weight(1f), height = 48.dp, fontSize = 16.sp)
                             }
                         }
                     }
+                }
+                title("Widget", modifier = Modifier.padding(bottom = 8.dp))
+                section {
                     item(padding = 16.dp) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Require authentication", style = MaterialTheme.typography.bodyLarge)
-                                Text("Ask for biometric confirmation before actions", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Switch(checked = requireAuth, onCheckedChange = { requireAuth = it })
                         }
@@ -881,7 +667,6 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Keep original size", style = MaterialTheme.typography.bodyLarge)
-                                Text("Never enlarge widgets — only shrink to fit. A bigger cell adds space instead of scaling up.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Switch(
                                 checked = noEnlarge,
@@ -897,7 +682,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
 
                 // ── Secondary entities ────────────────────────────────────────
                 if (spec.entityPickers.isNotEmpty()) {
-                    title("Secondary Entities")
+                    title("Secondary Entities", modifier = Modifier.padding(bottom = 8.dp))
                     section {
                         spec.entityPickers.forEach { picker ->
                             item {
@@ -935,7 +720,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                 }
 
                 // ── Entity selection ──────────────────────────────────────────
-                title("Entity")
+                title("Entity", modifier = Modifier.padding(bottom = 8.dp))
                 section {
                     item {
                         OutlinedTextField(
@@ -975,37 +760,37 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                     }
                 }
 
-                item { Spacer(Modifier.height(128.dp)) }
-            }
-
-            // ── Save dock ─────────────────────────────────────────────────────
-            if (!showCustomFeatureEditor) {
-                ConfigureCardSaveDock(
-                    text = "Save widget",
-                    enabled = selected != null,
-                    onSave = {
-                        selected?.let { sel ->
-                            onSave(
-                                sel.entity_id,
-                                name.trim(),
-                                rowOrder.toList(),
-                                removedRows.toSet(),
-                                visiblePickerMap(),
-                                pickerOptionOrder.toMap(),
-                                pickerColors.toMap(),
-                                pickerIcons.toMap(),
-                                toggles.toMap(),
-                                requireAuth,
-                                widgetTheme,
-                                extraEntities.toMap(),
-                                stateTemplate.trim(),
-                                customFeaturesJson(),
-                                alarmCode.trim()
-                            )
-                        }
-                    },
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
+                title("Save", modifier = Modifier.padding(bottom = 8.dp))
+                section {
+                    item(padding = 0.dp) {
+                        MotionButton(
+                            text = "Save widget", icon = "check", enabled = selected != null,
+                            onClick = {
+                                selected?.let { sel ->
+                                    onSave(
+                                        sel.entity_id,
+                                        name.trim(),
+                                        rowOrder.toList(),
+                                        removedRows.toSet(),
+                                        visiblePickerMap(),
+                                        pickerOptionOrder.toMap(),
+                                        pickerColors.toMap(),
+                                        pickerIcons.toMap(),
+                                        toggles.toMap(),
+                                        requireAuth,
+                                        widgetTheme,
+                                        extraEntities.toMap(),
+                                        stateTemplate.trim(),
+                                        customFeaturesJson(),
+                                        alarmCode.trim()
+                                    )
+                                }
+                            },
+                                    modifier = Modifier.fillMaxWidth(), height = 56.dp, fontSize = 16.sp
+                        )
+                    }
+                }
+                item { Spacer(Modifier.height(24.dp)) }
             }
 
             // ── Custom feature editor overlay (reuses the app card editor) ─────
@@ -1021,7 +806,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                                 reloadCustomFeatures()
                             },
                             appState = editorAppState,
-                            showSaveDock = false,
+                            showSaveDock = true,
                             onSaveDockStateChange = { text, enabled, action ->
                                 cfSaveText = text
                                 cfSaveEnabled = enabled
@@ -1030,12 +815,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                         )
                     }
                 }
-                ConfigureCardSaveDock(
-                    text = cfSaveText,
-                    enabled = cfSaveEnabled,
-                    onSave = { cfSaveAction() },
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
+
             }
         }
     }

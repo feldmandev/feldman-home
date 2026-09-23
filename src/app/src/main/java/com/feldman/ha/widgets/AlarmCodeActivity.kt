@@ -94,7 +94,8 @@ class AlarmCodeActivity : ComponentActivity() {
                 }
                 body["code"] = code
 
-                api.callService(domain, service, body)
+                val response = api.callService(domain, service, body)
+                if (!response.isSuccessful) throw retrofit2.HttpException(response)
                 Log.d("AlarmCode", "Performed $domain/$service on $entityId")
 
                 if (widgetKey != null) {
@@ -102,6 +103,9 @@ class AlarmCodeActivity : ComponentActivity() {
                 }
             } catch (e: Exception) {
                 Log.e("AlarmCode", "Action failed", e)
+                runOnUiThread {
+                    android.widget.Toast.makeText(this@AlarmCodeActivity, "Action failed: ${e.localizedMessage}", android.widget.Toast.LENGTH_LONG).show()
+                }
             } finally {
                 runOnUiThread { finish() }
             }

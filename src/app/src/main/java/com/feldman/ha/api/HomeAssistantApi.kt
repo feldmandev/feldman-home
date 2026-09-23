@@ -286,6 +286,15 @@ private val demoHomeWeather = HAEntity(
 private fun ok(): Response<Unit> = Response.success(Unit)
 
 private val realApiCache = ConcurrentHashMap<String, HomeAssistantApi>()
+private val haHttpClient = OkHttpClient.Builder().readTimeout(75, TimeUnit.SECONDS).build()
+private val haActionHttpClient = haHttpClient.newBuilder().retryOnConnectionFailure(false).build()
+
+internal fun resetHomeAssistantConnections() {
+    haHttpClient.connectionPool.evictAll()
+    // Reads can restart on the new route. Never cancel/replay an in-flight device command.
+    haHttpClient.dispatcher.runningCalls().filter { it.request().method == "GET" }.forEach { it.cancel() }
+    HomeAssistantWebSocket.resetConnections()
+}
 private const val HA_HTTP_BODY_LOG_LIMIT = 2_000
 
 private fun Throwable.isExpectedNetworkFailure(): Boolean {
@@ -379,10 +388,21 @@ private class RealHomeAssistantApi(
         domain: String,
         service: String,
         body: Map<String, Any>
-    ): Response<Unit> =
-        execute("POST", "${apiUrl}services/$domain/$service", requestBody = body) {
-            delegate.callService(authorization(), domain, service, body)
+    ): Response<Unit> {
+        // Button cards store a toggle action, but HA's lock domain has no toggle service.
+        val resolvedService = if (domain == "lock" && service == "toggle") {
+            val entityId = body["entity_id"] as? String
+                ?: throw IllegalArgumentException("Lock toggle requires one entity")
+            when (getState(entityId).state) {
+                "locked" -> "unlock"
+                "unlocked" -> "lock"
+                else -> throw IllegalStateException("Lock is busy or unavailable")
+            }
+        } else service
+        return execute("POST", "${apiUrl}services/$domain/$resolvedService", requestBody = body) {
+            delegate.callService(authorization(), domain, resolvedService, body)
         }
+    }
 
     override suspend fun renderTemplate(body: Map<String, Any>): ResponseBody =
         execute("POST", "${apiUrl}template", requestBody = body) {
@@ -581,7 +601,10 @@ private fun provideRealHAApi(
             .baseUrl(apiUrl)
             // Broadlink RF learning can spend up to 30 seconds sweeping and another 30 seconds
             // capturing. Keep the REST action alive for the complete guided recording step.
-            .client(OkHttpClient.Builder().readTimeout(75, TimeUnit.SECONDS).build())
+            .callFactory { request ->
+                val client = if (request.method == "POST") haActionHttpClient else haHttpClient
+                client.newCall(request)
+            }
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(AuthorizedHomeAssistantApi::class.java)

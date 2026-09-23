@@ -24,6 +24,7 @@ import androidx.core.content.edit
 class HAApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        com.feldman.ha.widgets.WidgetNetworkGate.observeNetwork(this)
 
         // One-time rename of the dashboard "tile" storage to "card" (file + keys). Runs before any
         // component reads the new prefs so existing dashboards/cards/layouts are preserved.
@@ -36,8 +37,14 @@ class HAApplication : Application() {
 
         if (currentProcessName == packageName) {
             WidgetRefreshScheduler.cancel(this)
-            WidgetRefreshScheduler.stopWebSocket(this)
-            WidgetSyncWatchdog.cancel(this)
+            if (WidgetRefreshScheduler.hasWidgets(this)) {
+                WidgetRefreshScheduler.startInProcessLoop(this)
+            }
+            if (WidgetRefreshScheduler.hasWidgets(this)) {
+                WidgetSyncWatchdog.schedule(this)
+            } else {
+                WidgetSyncWatchdog.cancel(this)
+            }
             MobileAppSensorUpdateWorker.schedule(this)
             // schedule() uses ExistingPeriodicWorkPolicy.UPDATE, which keeps the *existing* next
             // run time — so on its own, an app update that adds new sensors would not tell Home

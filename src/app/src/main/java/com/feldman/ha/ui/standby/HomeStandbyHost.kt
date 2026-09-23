@@ -1,7 +1,6 @@
 package com.feldman.ha.ui.standby
 
 import android.content.Context
-import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
@@ -27,12 +27,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
@@ -55,7 +51,6 @@ import androidx.window.core.layout.WindowSizeClass
 import androidx.compose.ui.graphics.Color
 import com.feldman.ha.ui.cards.CardSurface
 import com.feldman.ha.ui.cards.LocalCardSurfaceOverride
-import com.feldman.ha.ui.cards.LocalPopupsAllowed
 import com.feldman.ha.ui.pages.LocalCardsPreferencesName
 import com.feldman.ha.ui.pages.newClockCardConfig
 import com.feldman.ha.ui.navigation.AppDest
@@ -76,7 +71,6 @@ import com.squareup.moshi.Types
 import kotlinx.coroutines.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import retrofit2.HttpException
-import kotlin.math.min
 
 // How often the dashboard pulls a fresh REST snapshot on top of the live WebSocket.
 // Mirrors Home's MainActivity.
@@ -127,24 +121,6 @@ fun HomeStandbyHost(
         background = Color.Black,
         surface = Color.Black
     )
-    val orientation = remember(context) { HomeStandbyPreferences.orientation(context) }
-    val configuration = LocalConfiguration.current
-    // Read from the configuration -- the window we were actually given -- not from the physical
-    // display. The dream now asks the system for its orientation, so when that request is honoured
-    // the window already matches the preference and this resolves to 0f, leaving no graphics-layer
-    // rotation in the tree. That matters beyond tidiness: Compose measures pointer velocity in
-    // untransformed window coordinates, so a rotated tree reports zero velocity for every gesture
-    // and nothing can fling. Where the request is refused this still rotates the content, which is
-    // the old behaviour rather than a blank screen.
-    val rotation = remember(configuration.orientation, orientation) {
-        when {
-            orientation == HomeStandbyOrientation.PORTRAIT &&
-                configuration.orientation == Configuration.ORIENTATION_LANDSCAPE -> -90f
-            orientation == HomeStandbyOrientation.LANDSCAPE &&
-                configuration.orientation == Configuration.ORIENTATION_PORTRAIT -> 90f
-            else -> 0f
-        }
-    }
     val cardStyle = remember(context) { HomeStandbyPreferences.cardStyle(context) }
     val cardSurface = remember(cardStyle) {
         when (cardStyle) {
@@ -164,67 +140,50 @@ fun HomeStandbyHost(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .then(if (rotation != 0f) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+            .windowInsetsPadding(WindowInsets.displayCutout)
     ) {
-        RotatedStandbyPage(rotation) {
-            val baseConfiguration = LocalConfiguration.current
-            val effectiveConfiguration = remember(baseConfiguration, rotation) {
-                if (rotation == 0f) baseConfiguration else Configuration(baseConfiguration).apply {
-                    this.orientation = if (baseConfiguration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                        Configuration.ORIENTATION_PORTRAIT
-                    } else {
-                        Configuration.ORIENTATION_LANDSCAPE
+        MaterialTheme(colorScheme = standbyScheme) {
+            CompositionLocalProvider(
+                LocalCardSurfaceOverride provides cardSurface,
+                LocalCardsPreferencesName provides "standby_cards_prefs"
+            ) {
+                when (hasCreds) {
+                    null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
                     }
-                    screenWidthDp = baseConfiguration.screenHeightDp
-                    screenHeightDp = baseConfiguration.screenWidthDp
-                }
-            }
-
-            MaterialTheme(colorScheme = standbyScheme) {
-                CompositionLocalProvider(
-                    LocalConfiguration provides effectiveConfiguration,
-                    LocalPopupsAllowed provides (rotation == 0f),
-                    LocalCardSurfaceOverride provides cardSurface,
-                    LocalCardsPreferencesName provides "standby_cards_prefs"
-                ) {
-                    when (hasCreds) {
-                        null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                        false -> SetupPage(
-                            initialBaseUrl = "",
-                            initialToken = "",
-                            initialFrigateUrl = "",
-                            initialDashboardFullscreen = DashboardFullscreenSetting.isEnabled(context),
-                            canDismiss = false,
-                            onDismiss = {},
-                            onSave = { newBaseUrl, newToken, newFrigateUrl, fullscreen, oauthSession ->
-                                if (oauthSession != null) {
-                                    HomeAssistantAuth.saveOAuthSession(
-                                        context,
-                                        newBaseUrl,
-                                        newFrigateUrl,
-                                        oauthSession
-                                    )
-                                } else {
-                                    HomeAssistantAuth.saveManualToken(
-                                        context,
-                                        newBaseUrl,
-                                        newToken,
-                                        newFrigateUrl
-                                    )
-                                }
-                                DashboardFullscreenSetting.setEnabled(context, fullscreen)
-                                credsVersion++
+                    false -> SetupPage(
+                        initialBaseUrl = "",
+                        initialToken = "",
+                        initialFrigateUrl = "",
+                        initialDashboardFullscreen = DashboardFullscreenSetting.isEnabled(context),
+                        canDismiss = false,
+                        onDismiss = {},
+                        onSave = { newBaseUrl, newToken, newFrigateUrl, fullscreen, oauthSession ->
+                            if (oauthSession != null) {
+                                HomeAssistantAuth.saveOAuthSession(
+                                    context,
+                                    newBaseUrl,
+                                    newFrigateUrl,
+                                    oauthSession
+                                )
+                            } else {
+                                HomeAssistantAuth.saveManualToken(
+                                    context,
+                                    newBaseUrl,
+                                    newToken,
+                                    newFrigateUrl
+                                )
                             }
-                        )
-                        true -> StandbyHomeDashboard(
-                            onDismiss = onDismiss,
-                            isInteractive = isInteractive,
-                            allowEdit = allowEdit,
-                            credsVersion = credsVersion
-                        )
-                    }
+                            DashboardFullscreenSetting.setEnabled(context, fullscreen)
+                            credsVersion++
+                        }
+                    )
+                    true -> StandbyHomeDashboard(
+                        onDismiss = onDismiss,
+                        isInteractive = isInteractive,
+                        allowEdit = allowEdit,
+                        credsVersion = credsVersion
+                    )
                 }
             }
         }
@@ -457,7 +416,8 @@ private fun StandbyHomeDashboard(
         }
     }
 
-    LaunchedEffect(Unit) {
+    val networkVersion by com.feldman.ha.widgets.WidgetNetworkGate.networkVersion.collectAsState()
+    LaunchedEffect(networkVersion) {
         if (selectedLandscape.isEmpty() && savedIdsLand.isNotEmpty()) {
             selectedLandscape.addAll(savedIdsLand.map { id -> HAEntity(id, "unknown", emptyMap()) })
         }
@@ -468,6 +428,8 @@ private fun StandbyHomeDashboard(
                 loadFailed = false
                 refreshDashboardSnapshot(savedIds)
                 break
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (attempts == 1) continue
                 if (!WidgetNetworkGate.isNetworkFailure(e) || attempts >= 8) {
@@ -501,7 +463,7 @@ private fun StandbyHomeDashboard(
         }
     }
 
-    LaunchedEffect(baseUrl, token, loading, lifecycleOwner) {
+    LaunchedEffect(baseUrl, token, loading, lifecycleOwner, networkVersion) {
         val hasAuth = token.isNotBlank() || HomeAssistantAuth.hasCredentials(context)
         if (!hasAuth || baseUrl.isBlank() || loading) {
             wsRef.value?.disconnect()
@@ -676,16 +638,8 @@ private fun StandbyHomeDashboard(
         onRetryLoad = ::retryLoad,
         onAddEntity = onAddEntity,
         onRemoveEntity = onRemoveEntity,
-        // Tapping empty dashboard space exits the screensaver (cards keep their own taps).
-        //
-        // Only while the dashboard is actually the top destination. This handler lives on the
-        // dashboard column, which stays composed underneath an open sheet, so any touch the sheet
-        // did not consume itself — its padding, the space around a control, a drag that ended on
-        // nothing — fell through to here and tore down the whole screensaver instead of doing
-        // nothing. Read the stack at tap time rather than capturing it, so it cannot go stale.
-        onDashboardBackgroundTap = {
-            if (backStack.backStack.lastOrNull() is AppDest.Dashboard) onDismiss()
-        },
+        // Remove the dashboard's detector while a sheet/page owns input, including its DOWN.
+        onDashboardBackgroundTap = null,
         // Standby chrome: never the Home top bar or page tabs; while editing, Dashboard's
         // floating toolbar carries the done/remove/configure/settings actions. Card settings
         // render inline so they follow the screensaver's visual rotation.
@@ -740,8 +694,7 @@ private fun StandbyHomeDashboard(
         // overlay in the corner enters edit mode (which brings up the regular Home top
         // bar with remove/configure/settings) or dismisses the screensaver.
         val onDashboard = currentScreen is AppDest.Dashboard
-        // The exit (X) control stays visible even while an entity sheet is open, so standby
-        // can always be left in one tap; only the edit pencil hides under the sheet.
+        // Keep the close control on the dashboard so it cannot overlap sheet controls.
         if (isInteractive && !edit && onDashboard && configEntityId == null) {
             Row(
                 modifier = Modifier
@@ -776,44 +729,6 @@ private fun StandbyHomeDashboard(
 }
 
 // ── Copies of Home MainActivity's private helpers (kept in sync manually — small and stable) ──
-
-@Composable
-private fun RotatedStandbyPage(rotation: Float, content: @Composable () -> Unit) {
-    SubcomposeLayout(Modifier.fillMaxSize()) { constraints ->
-        val width = constraints.maxWidth
-        val height = constraints.maxHeight
-        val rotating = rotation != 0f
-        val childConstraints = if (!rotating) constraints else Constraints(
-            minWidth = 0,
-            minHeight = 0,
-            maxWidth = height,
-            maxHeight = width
-        )
-        val placeables = subcompose("standby", content).map { it.measure(childConstraints) }
-        val childWidth = placeables.maxOfOrNull { it.width } ?: 0
-        val childHeight = placeables.maxOfOrNull { it.height } ?: 0
-        val scale = if (!rotating || childWidth == 0 || childHeight == 0) 1f else min(
-            width / childHeight.toFloat(),
-            height / childWidth.toFloat()
-        )
-
-        layout(width, height) {
-            val centerX = width / 2
-            val centerY = height / 2
-            placeables.forEach { placeable ->
-                placeable.placeWithLayer(
-                    centerX - placeable.width / 2,
-                    centerY - placeable.height / 2
-                ) {
-                    rotationZ = rotation
-                    scaleX = scale
-                    scaleY = scale
-                    transformOrigin = TransformOrigin.Center
-                }
-            }
-        }
-    }
-}
 
 private fun getExtraEntityIds(selectedIds: List<String>, configs: Map<String, Map<String, Any>>): Set<String> {
     val extras = mutableSetOf<String>()

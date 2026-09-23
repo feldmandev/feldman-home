@@ -29,7 +29,7 @@ class WidgetActionRetryWorker(
         val appCtx = applicationContext
         if (!sendMutex.tryLock()) {
             Log.d(TAG, "Another queued action worker is already sending; latest payload is stored")
-            return Result.success()
+            return Result.retry()
         }
         try {
             return sendLatestActions(appCtx)
@@ -61,27 +61,29 @@ class WidgetActionRetryWorker(
                 WidgetNetworkGate.reportSuccess()
                 WidgetSyncLogger.log(appCtx, "ActionWorker: sent $domain.$service for $widgetKey/$rowId")
 
-                if (appWidgetId != null) {
-                    val glanceId = runCatching { GlanceAppWidgetManager(appCtx).getGlanceIdBy(appWidgetId) }.getOrNull()
-                    if (glanceId != null) {
-                        FactoryGlanceAppWidget(widgetKey).update(appCtx, glanceId)
+                // A render/refresh failure must never resend a successful device command.
+                val cleared = clearQueuedAction(appCtx, queued)
+                try {
+                    if (appWidgetId != null) {
+                        val glanceId = runCatching { GlanceAppWidgetManager(appCtx).getGlanceIdBy(appWidgetId) }.getOrNull()
+                        if (glanceId != null) {
+                            syncWidgetStateFromApi(appCtx, widgetKey, glanceId, force = true, respectBackgroundRestriction = false)
+                            FactoryGlanceAppWidget(widgetKey).update(appCtx, glanceId)
+                        } else {
+                            updateFactoryWidgets(appCtx, widgetKey, appWidgetId, refreshFromApi = false)
+                        }
+                        WidgetRefreshScheduler.requestProviderUpdate(appCtx, widgetKey, appWidgetId)
                     } else {
-                        updateFactoryWidgets(appCtx, widgetKey, appWidgetId, refreshFromApi = false)
+                        updateFactoryWidgets(appCtx, widgetKey, refreshFromApi = false)
+                        WidgetRefreshScheduler.requestProviderUpdate(appCtx, widgetKey)
                     }
-                    WidgetRefreshScheduler.requestProviderUpdate(appCtx, widgetKey, appWidgetId)
-                } else {
-                    updateFactoryWidgets(appCtx, widgetKey, refreshFromApi = false)
-                    WidgetRefreshScheduler.requestProviderUpdate(appCtx, widgetKey)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Action succeeded but widget refresh failed", e)
                 }
 
-                if (queued.queueName == null) return Result.success()
-
-                val latestRaw = readQueuedRaw(appCtx, queued.queueName)
-                if (latestRaw == null || latestRaw == queued.raw) {
-                    if (clearQueuedAction(appCtx, queued)) {
-                        return Result.success()
-                    }
-                }
+                if (cleared) return Result.success()
 
                 sentInThisRun += 1
                 if (sentInThisRun >= MAX_SENDS_PER_WORK) {
@@ -93,7 +95,7 @@ class WidgetActionRetryWorker(
                 throw e
             } catch (e: Exception) {
                 WidgetNetworkGate.reportFailure(appCtx, e, "queued action[$widgetKey:$rowId]")
-                if (WidgetNetworkGate.isNetworkFailure(e)) {
+                if (WidgetNetworkGate.canRetryAction(e)) {
                     Log.w(TAG, "Queued action network failure; retrying", e)
                     return Result.retry()
                 }
@@ -151,7 +153,7 @@ class WidgetActionRetryWorker(
         private const val KEY_BODY = "body"
         private const val KEY_ROLLBACK_INT = "rollback_int"
         private const val KEY_ROLLBACK_STRING = "rollback_string"
-        private val sendMutex = Mutex()
+        internal val sendMutex = Mutex()
 
         fun enqueue(
             context: Context,
@@ -189,11 +191,12 @@ class WidgetActionRetryWorker(
 
             val requestBuilder = OneTimeWorkRequestBuilder<WidgetActionRetryWorker>()
                 .setInputData(workData)
-                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS)
                 .addTag(TAG)
             if (foregroundStarted) {
                 requestBuilder.setInitialDelay(15, TimeUnit.SECONDS)
+            } else {
+                requestBuilder.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             }
             val request = requestBuilder.build()
 
@@ -216,9 +219,7 @@ class WidgetActionRetryWorker(
         }
 
         private fun bodyToJson(body: Map<String, Any>): String {
-            val json = JSONObject()
-            body.forEach { (key, value) -> json.put(key, value) }
-            return json.toString()
+            return com.google.gson.Gson().toJson(body)
         }
 
         private fun payloadToJson(
@@ -245,17 +246,8 @@ class WidgetActionRetryWorker(
 
         private fun bodyFromJson(raw: String): Map<String, Any> {
             if (raw.isBlank()) return emptyMap()
-            val json = JSONObject(raw)
-            val body = mutableMapOf<String, Any>()
-            val keys = json.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val value = json.get(key)
-                if (value != JSONObject.NULL) {
-                    body[key] = value
-                }
-            }
-            return body
+            val type = object : com.google.gson.reflect.TypeToken<Map<String, Any>>() {}.type
+            return com.google.gson.Gson().fromJson(raw, type)
         }
     }
 

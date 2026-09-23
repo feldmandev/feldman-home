@@ -341,6 +341,25 @@
     </intent-filter>
 </activity>
 <receiver
+    android:name="com.feldman.ha.widgets.generated.ValveWidgetReceiver"
+    android:exported="true"
+    android:label="@string/widget_label_valve">
+    <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+    </intent-filter>
+    <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/valve_widget_info" />
+</receiver>
+
+<activity
+    android:name="com.feldman.ha.widgets.generated.ValveConfigureActivity"
+    android:exported="true">
+    <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+    </intent-filter>
+</activity>
+<receiver
     android:name="com.feldman.ha.widgets.generated.SensorWidgetReceiver"
     android:exported="true"
     android:label="@string/widget_label_sensor">

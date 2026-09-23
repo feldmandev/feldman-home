@@ -16,6 +16,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -27,6 +29,8 @@ import com.feldman.ha.ui.navigation.AppState
 import com.feldman.ha.widgets.ROW_STYLE_TOGGLE
 import com.feldman.ha.widgets.orderPickerOptions
 import com.feldman.ha.widgets.pickerOptionKey
+import com.feldman.motion.MotionButton
+import com.feldman.motion.ITEM_SPACER
 import com.feldman.motion.MotionScaffold
 import com.feldman.motion.rememberSymbolPainter
 import kotlin.math.roundToInt
@@ -63,6 +67,7 @@ fun CustomFeatureDetailPage(
     val specRow = remember(spec, featureId) { spec?.rows?.find { it.id == featureId } }
     val isPicker = specRow is com.feldman.ha.widgets.PickerRowSpec
     val hiddenOptions = remember { mutableStateListOf<String>() }
+    val pickerOrder = remember { mutableStateListOf<String>() }
     /** Chosen presentation for rows whose spec offers more than one; null means the default. */
     var rowStyle by remember { mutableStateOf<String?>(null) }
 
@@ -132,8 +137,13 @@ fun CustomFeatureDetailPage(
 
         if (!isCustomFeature && featureId != null) {
             hiddenOptions.clear()
-            val savedHidden = (config["picker_hidden:$featureId"] as? List<*>)?.filterIsInstance<String>().orEmpty()
-            hiddenOptions.addAll(savedHidden)
+            val row = specRow as? com.feldman.ha.widgets.PickerRowSpec
+            val pickerEntity = allEntities.find { it.entity_id == entityId }
+            val options = if (row != null && pickerEntity != null) pickerOptionsForEntity(row, pickerEntity) else emptyList()
+            val visible = com.feldman.ha.widgets.configuredPickerOptions(featureId, options, config).map { it.id }.toSet()
+            hiddenOptions.addAll(options.map { it.id }.filter { it !in visible })
+            pickerOrder.clear()
+            pickerOrder.addAll(orderPickerOptions(featureId, options, (config["picker_order:$featureId"] as? List<*>)?.filterIsInstance<String>().orEmpty()).map { it.id })
             val styleSpec = (specRow as? com.feldman.ha.widgets.PickerRowSpec)?.style
             rowStyle = styleSpec?.let { config[it.configKey] as? String ?: it.default }
         }
@@ -274,7 +284,7 @@ fun CustomFeatureDetailPage(
             newConfig["custom_features"] = updatedList
 
             // Sync visible rows if it's a new feature
-            val currentRows = (newConfig["row_order"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+            val currentRows = (newConfig["row_order"] as? List<*>)?.filterIsInstance<String>() ?: spec?.let { com.feldman.ha.widgets.configuredTileRows(it, null) }.orEmpty()
             if (targetId !in currentRows) {
                 newConfig["row_order"] = currentRows + targetId
             }
@@ -287,6 +297,8 @@ fun CustomFeatureDetailPage(
             }
             if (isPicker) {
                 newConfig["picker_hidden:$featureId"] = hiddenOptions.toList()
+                newConfig["picker_visible:$featureId"] = pickerOrder.filter { it !in hiddenOptions }
+                newConfig["picker_order:$featureId"] = pickerOrder.toList()
                 (specRow as? com.feldman.ha.widgets.PickerRowSpec)?.style?.let { styleSpec ->
                     newConfig[styleSpec.configKey] = rowStyle ?: styleSpec.default
                 }
@@ -358,7 +370,7 @@ fun CustomFeatureDetailPage(
             }
         ) {
             if (isCustomFeature) {
-                title("General")
+                title("General", modifier = Modifier.padding(bottom = 8.dp))
             section {
                 item {
                     OutlinedTextField(
@@ -375,9 +387,8 @@ fun CustomFeatureDetailPage(
                         onValueChange = { cfIcon = it },
                         label = { Text("Icon (Material Symbol)") },
                         trailingIcon = {
-                            IconButton(onClick = { showCfIconPicker = true }) {
-                                Icon(rememberSymbolPainter(cfIcon.ifBlank { "bolt" }), "Pick icon")
-                            }
+                            MotionButton(icon = cfIcon, onClick = { showCfIconPicker = true }, width = 48.dp, height = 48.dp,
+                                modifier = Modifier.semantics { contentDescription = "Choose icon" })
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
@@ -385,70 +396,23 @@ fun CustomFeatureDetailPage(
                 }
             }
 
-        title("Action Type")
+        title("Action type", modifier = Modifier.padding(bottom = 8.dp))
         section {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { cfType = "toggle" },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (cfType == "toggle") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = if (cfType == "toggle") MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("Toggle")
-                        }
-                        Button(
-                            onClick = { cfType = "switch" },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (cfType == "switch") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = if (cfType == "switch") MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("Switch")
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { cfType = "service" },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (cfType == "service") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = if (cfType == "service") MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("Call Service")
-                        }
-                        Button(
-                            onClick = { cfType = "value" },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (cfType == "value") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = if (cfType == "value") MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("Display Value")
+            listOf(listOf("toggle" to "Toggle", "switch" to "Switch"), listOf("service" to "Call service", "value" to "Display value")).forEach { choices ->
+                item(padding = 0.dp) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ITEM_SPACER)) {
+                        choices.forEach { (type, label) ->
+                            MotionButton(
+                                text = label, selected = cfType == type, onClick = { cfType = type },
+                                modifier = Modifier.weight(1f), height = 52.dp, fontSize = 16.sp
+                            )
                         }
                     }
                 }
             }
         }
-
         if (cfType == "service") {
-            title("Service Selection")
+            title("Service Selection", modifier = Modifier.padding(bottom = 8.dp))
             section {
                 item {
                     OutlinedTextField(
@@ -512,7 +476,7 @@ fun CustomFeatureDetailPage(
         }
 
         if (cfType == "value") {
-            title("Value Configuration")
+            title("Value Configuration", modifier = Modifier.padding(bottom = 8.dp))
             section {
                 item {
                     OutlinedTextField(
@@ -572,7 +536,7 @@ fun CustomFeatureDetailPage(
             }
         }
 
-        title("Target Selector")
+        title("Target Selector", modifier = Modifier.padding(bottom = 8.dp))
         section {
             item {
                 var targetSearch by remember { mutableStateOf("") }
@@ -588,9 +552,8 @@ fun CustomFeatureDetailPage(
                         shape = RoundedCornerShape(12.dp),
                         trailingIcon = {
                             if (targetSearch.isNotEmpty()) {
-                                IconButton(onClick = { targetSearch = "" }) {
-                                    Icon(rememberSymbolPainter("close"), "Clear")
-                                }
+                                MotionButton(icon = "close", onClick = { targetSearch = "" }, width = 48.dp, height = 48.dp,
+                                    modifier = Modifier.semantics { contentDescription = "Clear search" })
                             }
                         }
                     )
@@ -735,17 +698,8 @@ fun CustomFeatureDetailPage(
                                     Text(valStr, style = MaterialTheme.typography.bodyMedium)
                                     Text(type.uppercase(), style = MaterialTheme.typography.bodySmall, fontSize = 9.sp, color = MaterialTheme.colorScheme.outline)
                                 }
-                                IconButton(
-                                    onClick = { targets.removeAt(idx) },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        painter = rememberSymbolPainter("delete"),
-                                        contentDescription = "Remove",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                                MotionButton(icon = "delete", onClick = { targets.removeAt(idx) }, width = 48.dp, height = 48.dp,
+                                    modifier = Modifier.semantics { contentDescription = "Remove target" })
                             }
                         }
                     }
@@ -756,7 +710,7 @@ fun CustomFeatureDetailPage(
         if (cfType == "service" && cfSelectedService.isNotEmpty()) {
             val schema = SERVICE_SCHEMAS[cfSelectedService].orEmpty()
             if (schema.isNotEmpty()) {
-                title("Service Parameters")
+                title("Service Parameters", modifier = Modifier.padding(bottom = 8.dp))
                 section {
                     schema.forEach { param ->
                         item {
@@ -813,13 +767,11 @@ fun CustomFeatureDetailPage(
                                         var expanded by remember { mutableStateOf(false) }
 
                                         Box(modifier = Modifier.fillMaxWidth()) {
-                                            OutlinedButton(
-                                                onClick = { expanded = true },
-                                                modifier = Modifier.fillMaxWidth(),
-                                                shape = RoundedCornerShape(8.dp)
-                                            ) {
-                                                Text(selectedOpt.ifEmpty { "Select Option" })
-                                            }
+                                            MotionButton(
+                                                text = selectedOpt.ifEmpty { "Select option" }, icon = "expand_more",
+                                                onClick = { expanded = true }, modifier = Modifier.fillMaxWidth(),
+                                                height = 48.dp, fontSize = 16.sp
+                                            )
                                             DropdownMenu(
                                                 expanded = expanded,
                                                 onDismissRequest = { expanded = false }
@@ -854,34 +806,18 @@ fun CustomFeatureDetailPage(
                 }
             }
 
-            title("Custom Parameters")
+            title("Custom parameters", modifier = Modifier.padding(bottom = 8.dp))
             section {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Define dynamic keys/values",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                        IconButton(
-                            onClick = { customParams.add("" to "") }
-                        ) {
-                            Icon(
-                                rememberSymbolPainter("add_circle"),
-                                contentDescription = "Add Custom Parameter"
-                            )
-                        }
-                    }
+                item(padding = 0.dp) {
+                    MotionButton(
+                        text = "Add parameter", icon = "add", onClick = { customParams.add("" to "") },
+                        modifier = Modifier.fillMaxWidth(), height = 52.dp, fontSize = 16.sp
+                    )
                 }
-
                 if (customParams.isEmpty()) {
                     item {
                         Text(
-                            text = "No custom parameters added.",
+                            text = "No parameters",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.outline,
                             modifier = Modifier.padding(vertical = 8.dp)
@@ -913,15 +849,8 @@ fun CustomFeatureDetailPage(
                                     modifier = Modifier.weight(1.2f),
                                     shape = RoundedCornerShape(8.dp)
                                 )
-                                IconButton(
-                                    onClick = { customParams.removeAt(idx) }
-                                ) {
-                                    Icon(
-                                        rememberSymbolPainter("delete"),
-                                        contentDescription = "Remove Parameter",
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                }
+                                MotionButton(icon = "delete", onClick = { customParams.removeAt(idx) }, width = 48.dp, height = 48.dp,
+                                    modifier = Modifier.semantics { contentDescription = "Remove parameter" })
                             }
                         }
                     }
@@ -931,7 +860,7 @@ fun CustomFeatureDetailPage(
     } else {
         if (isPicker && specRow is com.feldman.ha.widgets.PickerRowSpec) {
             specRow.style?.let { styleSpec ->
-                title("Style")
+                title("Style", modifier = Modifier.padding(bottom = 8.dp))
                 section {
                     styleSpec.options.forEach { option ->
                         val selected = (rowStyle ?: styleSpec.default) == option.id
@@ -948,39 +877,19 @@ fun CustomFeatureDetailPage(
             // A single toggle has no options to show or hide, so the list below would be a
             // control with no effect.
             if (specRow.style == null || (rowStyle ?: specRow.style!!.default) != ROW_STYLE_TOGGLE) {
-            title("Options Visibility")
-            section {
-                // Only the options this entity actually supports (built-ins filtered by
-                // supportedIf + the entity's real dynamic modes) — the same list the card and
-                // sheet render. Iterating the static spec options listed every theoretical mode
-                // (e.g. "Medium low"/"Medium high") even when the entity doesn't report them.
-                val pickerEntity = allEntities.find { it.entity_id == entityId }
-                    ?: HAEntity(entityId, "", emptyMap())
-                pickerOptionsForEntity(specRow, pickerEntity).forEach { opt ->
-                    item {
-                        val isHidden = opt.id in hiddenOptions
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (isHidden) {
-                                        hiddenOptions.remove(opt.id)
-                                    } else {
-                                        hiddenOptions.add(opt.id)
-                                    }
-                                }
-                                .padding(vertical = 12.dp, horizontal = 16.dp)
-                        ) {
-                            Checkbox(checked = !isHidden, onCheckedChange = null)
-                            Spacer(Modifier.width(16.dp))
-                            Text(
-                                text = opt.label ?: opt.id.replace("_", " ").replaceFirstChar { it.uppercase() },
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                        }
+            title("Options", modifier = Modifier.padding(bottom = 8.dp))
+            item {
+                val pickerEntity = allEntities.find { it.entity_id == entityId } ?: HAEntity(entityId, "", emptyMap())
+                val options = orderPickerOptions(specRow.id, pickerOptionsForEntity(specRow, pickerEntity), pickerOrder)
+                com.feldman.ha.ui.editors.PickerOptionsEditor(
+                    items = options.map { com.feldman.ha.ui.editors.PickerOptionItem(it.id, it.label, it.id in hiddenOptions) },
+                    onToggle = { id -> if (id in hiddenOptions) hiddenOptions.remove(id) else hiddenOptions.add(id) },
+                    onMove = { from, to ->
+                        val moved = options.map { it.id }.toMutableList().also { it.add(to, it.removeAt(from)) }
+                        pickerOrder.clear()
+                        pickerOrder.addAll(moved)
                     }
-                }
+                )
             }
             }
         }
@@ -990,7 +899,7 @@ fun CustomFeatureDetailPage(
             visibilityConditions.all { evaluateSettingsCondition(it, allEntities, context) }
         }
         val overallStatus = if (visibilityConditions.isEmpty()) "" else if (isOverallVisible) " (Visible)" else " (Hidden)"
-        title("Visibility Conditions$overallStatus")
+        title("Visibility Conditions$overallStatus", modifier = Modifier.padding(bottom = 8.dp))
         section {
             item {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -998,7 +907,7 @@ fun CustomFeatureDetailPage(
                     
                     if (visibilityConditions.isEmpty()) {
                         Text(
-                            text = "Always visible. Add conditions to hide/show dynamically.",
+                            text = "Always visible",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.outline,
                             modifier = Modifier.padding(vertical = 8.dp)
@@ -1019,16 +928,11 @@ fun CustomFeatureDetailPage(
                     
                     Spacer(Modifier.height(8.dp))
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = { showDropdown = true },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(rememberSymbolPainter("add"), null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Add Visibility Condition")
-                        }
-                        
+                        MotionButton(
+                            text = "Add condition", icon = "add",
+                            onClick = { showDropdown = true }, modifier = Modifier.fillMaxWidth(),
+                            height = 52.dp, fontSize = 16.sp
+                        )
                         DropdownMenu(
                             expanded = showDropdown,
                             onDismissRequest = { showDropdown = false }
@@ -1070,22 +974,21 @@ fun CustomFeatureDetailPage(
             }
         }
 
-        item {
-            Spacer(Modifier.height(128.dp))
-        }
-    }
-
         if (showSaveDock) {
-            ConfigureCardSaveDock(
-                text = saveText,
-                onSave = ::saveFeature,
-                enabled = isSaveEnabled,
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+            title("Save", modifier = Modifier.padding(bottom = 8.dp))
+            section {
+                item(padding = 0.dp) {
+                    MotionButton(
+                        text = saveText, icon = "check", onClick = ::saveFeature, enabled = isSaveEnabled,
+                        modifier = Modifier.fillMaxWidth(), height = 56.dp, fontSize = 16.sp
+                    )
+                }
+            }
         }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
     }
 }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CustomFeatureDetailPreviewContent(

@@ -192,6 +192,9 @@ fun FactoryEntityStateSheetContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    // The header and padding must participate in scrolling too; otherwise a
+                    // gesture there only drags the enclosing sheet and springs back on release.
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp, vertical = 8.dp)
             ) {
                 val title = names[entity.entity_id]
@@ -221,7 +224,8 @@ fun FactoryEntityStateSheetContent(
                             showHistory = entity.isSensorEntity(),
                             onOpenDetails = onOpenDetails,
                             onOpenHistory = onOpenHistory,
-                            onOpenLogbook = onOpenLogbook
+                            onOpenLogbook = onOpenLogbook,
+                            scrollable = false
                         )
                         else -> GenericEntityStateContent(
                             entity = entity,
@@ -234,7 +238,8 @@ fun FactoryEntityStateSheetContent(
                             showHistory = entity.isSensorEntity(),
                             onOpenDetails = onOpenDetails,
                             onOpenHistory = onOpenHistory,
-                            onOpenLogbook = onOpenLogbook
+                            onOpenLogbook = onOpenLogbook,
+                            scrollable = false
                         )
                     }
                 }
@@ -347,6 +352,7 @@ private fun FactorySheetContent(
     val dropdownItems = sheet.blocks.filterIsInstance<SheetDropdownSpec>().mapNotNull { block ->
         val row = spec.rows.filterIsInstance<PickerRowSpec>()
             .firstOrNull { it.id == (block.optionsFromRow ?: block.id) }
+        if (row != null && !evaluateSupported(row.supportedIf, entity)) return@mapNotNull null
         val options = if (block.optionsAttr != null) {
             climateOptions(row, entity, block.optionsAttr)
         } else {

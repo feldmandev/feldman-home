@@ -60,7 +60,6 @@ private const val WIDGET_LOG_TAG = "WidgetRefresh"
 private const val VISIBLE_REFRESH_INTERVAL_MS = 5_000L
 private const val VISIBLE_REFRESH_TIMEOUT_MS = 4_000L
 private val apiRefreshMutex = Mutex()
-private val visibleSyncMutex = Mutex()
 private val widgetActionMutex = Mutex()
 
 // ---------- Cached Definition (to prevent multiple DataStore instances) ----------
@@ -398,7 +397,8 @@ data class WidgetSpec(
     val actions: ServiceMap,             // resolution for toggle/set/etc
     val toggles: List<ConfigToggleSpec> = emptyList(), // generic config options
     val entityPickers: List<ConfigEntityPickerSpec> = emptyList(), // secondary entity selection
-    val sheet: SheetSpec? = null         // declarative tap-to-open state sheet (null = generic)
+    val sheet: SheetSpec? = null,        // declarative tap-to-open state sheet (null = generic)
+    val defaultRows: List<String>? = null
 )
 
 /** One of the ways a row can be drawn, offered in that row's feature settings. */
@@ -713,9 +713,9 @@ suspend fun syncWidgetStateFromApi(
 
     Log.d(WIDGET_LOG_TAG, "sync[$widgetKey]: starting sync for $entityId (force=$force)")
     val canAttemptNetwork = if (respectBackgroundRestriction) {
-        WidgetNetworkGate.canAttemptNetwork(appCtx, "sync[$widgetKey]")
+        WidgetNetworkGate.canAttemptNetwork(appCtx, "sync[$widgetKey]", respectBackoff = !force)
     } else {
-        WidgetNetworkGate.canAttemptVisibleWidgetNetwork(appCtx, "visible sync[$widgetKey]")
+        WidgetNetworkGate.canAttemptVisibleWidgetNetwork(appCtx, "visible sync[$widgetKey]", respectBackoff = !force)
     }
     if (!canAttemptNetwork) {
         return
@@ -794,16 +794,6 @@ suspend fun syncWidgetStateFromApi(
                         if (extra != null) {
                             // Primary telemetry: the state itself
                             this[stringPreferencesKey("attr_${picker.id}")] = extra.state
-                            
-                            // Also map all attributes for advanced logic/display
-                            extra.attributes.forEach { (k, v) ->
-                                val key = stringPreferencesKey("attr_$k")
-                                when (v) {
-                                    is Number -> this[key] = v.toString()
-                                    is String -> this[key] = v
-                                    is Boolean -> this[key] = v.toString()
-                                }
-                            }
                         }
                     }
                 }
@@ -844,6 +834,11 @@ fun mapHAEntityToPreferences(state: HAEntity, spec: WidgetSpec, prefs: androidx.
     
     Log.d(WIDGET_LOG_TAG, "sync[${spec.key}]: HA attributes keys=${state.attributes.keys}")
     
+    // A state event is a full snapshot. Drop vanished capabilities instead of retaining them.
+    val extraStateKeys = spec.entityPickers.filter {
+        !prefs[stringPreferencesKey("fact_extra_entity_${it.id}")].isNullOrBlank()
+    }.map { "attr_${it.id}" }.toSet()
+    prefs.asMap().keys.filter { it.name.startsWith("attr_") && it.name !in extraStateKeys }.forEach { prefs.remove(it) }
     // Store ALL attributes with prefix for logic evaluation
     state.attributes.forEach { (k, v) ->
         val key = stringPreferencesKey("attr_$k")
@@ -972,7 +967,6 @@ suspend fun updateFactoryWidgets(
                                 glanceId = glanceId,
                                 force = true
                             )
-                            FactoryGlanceAppWidget(entry.widgetKey).update(appCtx, glanceId)
                         }.onFailure {
                             WidgetNetworkGate.reportFailure(appCtx, it, "updateFactoryWidgets[${entry.widgetKey}]")
                             if (WidgetNetworkGate.isNetworkFailure(it)) {
@@ -1035,6 +1029,7 @@ suspend fun getAllConfiguredEntityIds(context: Context): List<String> {
             // Also subscribe to entities referenced by the state template and custom features.
             entityIds.addAll(templateEntityIds(state[FACT_STATE_TEMPLATE]))
             entityIds.addAll(customFeatureEntityIds(parseCustomFeatures(state[FACT_CUSTOM_FEATURES])))
+            entityIds.addAll(buttonLabelBlockEntityIds(parseButtonLabelBlocks(state[FACT_BUTTON_LABEL_BLOCKS])))
         }
     }
     WidgetSyncLogger.log(appCtx, "Discovery: Found ${entityIds.size} unique entities across all widgets")
@@ -1189,12 +1184,7 @@ class FactoryGlanceAppWidget(private val widgetKey: String) : GlanceAppWidget() 
         }
         Log.d(WIDGET_LOG_TAG, "provide[$widgetKey]: appWidgetId=$appWidgetId rendering cached state immediately")
 
-        // Render IMMEDIATELY from cached state. Do NOT block the first frame on a network sync:
-        // Android's AppWidgetHost expects initial RemoteViews promptly when a widget is dropped on
-        // the home screen, and blocking here (especially behind the global visibleSyncMutex while
-        // other widgets sync over the network) made the host time out → "Can't load widget" / the
-        // add appeared to fail. The configure activity already wrote fresh state before placement,
-        // and the LaunchedEffect below keeps the widget refreshed.
+        // Render cached state first; each visible widget refreshes independently below.
         provideContent {
             androidx.compose.runtime.LaunchedEffect(appWidgetId) {
                 // force=false: the staleness check inside syncWidgetStateFromApi pulls whenever the
@@ -1203,17 +1193,16 @@ class FactoryGlanceAppWidget(private val widgetKey: String) : GlanceAppWidget() 
                 // data from the configure activity, so this first iteration is a cheap no-op there.
                 while (true) {
                     runCatching {
-                        visibleSyncMutex.withLock {
-                            syncWidgetStateFromApi(
-                                context = appCtx,
-                                widgetKey = widgetKey,
-                                glanceId = id,
-                                force = false,
-                                staleAfterMillis = VISIBLE_REFRESH_INTERVAL_MS,
-                                timeoutMillis = VISIBLE_REFRESH_TIMEOUT_MS,
-                                respectBackgroundRestriction = false
-                            )
-                        }
+                        syncWidgetStateFromApi(
+                            context = appCtx,
+                            widgetKey = widgetKey,
+                            glanceId = id,
+                            force = false,
+                            staleAfterMillis = VISIBLE_REFRESH_INTERVAL_MS,
+                            timeoutMillis = VISIBLE_REFRESH_TIMEOUT_MS,
+                            respectBackgroundRestriction = false
+                        )
+                        FactoryGlanceAppWidget(widgetKey).update(appCtx, id)
                     }.onFailure { error ->
                         if (error !is kotlinx.coroutines.CancellationException) {
                             Log.w(WIDGET_LOG_TAG, "visible sync[$widgetKey]: failed: ${error.message}")
@@ -1397,14 +1386,11 @@ class FactoryGlanceAppWidget(private val widgetKey: String) : GlanceAppWidget() 
                     "provide[$widgetKey]: config removed=$removedRows rowOrder=$rowOrder"
                 )
                 val customFeatures = parseCustomFeatures(prefs.safeString(FACT_CUSTOM_FEATURES))
-                val allRows: List<RowSpec> = spec.rows + customFeatures
+                val allRows: List<RowSpec> = spec.rows.filter { it.visibility != RowVisibility.APP } + customFeatures
                 val rowById = allRows.associateBy { it.id }
-                val orderedRows = buildList {
-                    // distinct(): a row id duplicated in the saved order would otherwise render the
-                    // same row twice. Self-heals widgets saved before the config dedupe fix.
-                    rowOrder.distinct().forEach { rowId -> rowById[rowId]?.let { add(it) } }
-                    allRows.forEach { row -> if (row.id !in rowOrder) add(row) }
-                }.filter { row ->
+                val orderedRows = configuredTileRows(
+                    spec, rowOrder.takeIf { prefs[FACT_ROW_ORDER] != null }, removedRows, customFeatures.map { it.id }
+                ).mapNotNull(rowById::get).filter { row ->
                     if (row.visibility == RowVisibility.APP) return@filter false
                     if (row.id in removedRows) return@filter false
                     if (row is CustomFeatureRowSpec) {
@@ -1441,7 +1427,9 @@ class FactoryGlanceAppWidget(private val widgetKey: String) : GlanceAppWidget() 
                                 "provide[$widgetKey]: picker=${row.id} current=$currentVal visibleRaw=$visibleRaw visible=$visibleOptionIds"
                             )
                             val orderedOptions = if (visibleOptionIds == null) {
-                                pickerOptionsForPrefs(row, prefs)
+                                val options = pickerOptionsForPrefs(row, prefs)
+                                val defaults = defaultPickerOptionIds(row.id, options.map { it.id }).toSet()
+                                options.filter { it.id in defaults }
                             } else {
                                 // pickerOptionsForPrefs already yields the entity's real option ids
                                 // (so taps send the value HA expects, e.g. "med" not the spec's
@@ -1456,7 +1444,9 @@ class FactoryGlanceAppWidget(private val widgetKey: String) : GlanceAppWidget() 
                                 ).map { pickerOptionKey(row.id, it) }.toSet()
                                 pickerOptionsForPrefs(row, prefs)
                                     .filter { pickerOptionKey(row.id, it.id) in visibleKeySet }
-                            }.filter { evaluateSupported(it.supportedIf, prefs) }
+                            }.filter { evaluateSupported(it.supportedIf, prefs) }.let { options ->
+                                orderPickerOptions(row.id, options, parsePipeList(prefs[pickerOptionOrderKey(row.id)]))
+                            }
 
                             val mappedCurrentVal = row.stateAliases[currentVal] ?: currentVal
                             val transitionalOption = row.transitionalStates[currentVal]
@@ -1549,7 +1539,7 @@ class FactoryGlanceAppWidget(private val widgetKey: String) : GlanceAppWidget() 
 
                         is ButtonsRowSpec -> {
                             buttonsRow(
-                                buttons = row.buttons.map { btn ->
+                                buttons = row.buttons.filter { evaluateSupported(it.supportedIf, prefs) }.map { btn ->
                                     WidgetButton(
                                         label = btn.label,
                                         icon = btn.icon,
@@ -1651,6 +1641,8 @@ private fun pickerAttributeForRow(rowId: String): String? =
         "preset_mode" -> "preset_modes"
         "swing_mode" -> "swing_modes"
         "swing_horizontal_mode" -> "swing_horizontal_modes"
+        "effect" -> "effect_list"
+        "fan_speed" -> "fan_speed_list"
         else -> null
     }
 
@@ -1938,6 +1930,13 @@ fun customFeatureService(feature: CustomFeatureRowSpec): Pair<String, String> = 
     }
 }
 
+internal fun resolveWidgetCustomFeature(
+    spec: WidgetSpec,
+    customFeatures: List<CustomFeatureRowSpec>,
+    featureId: String
+): CustomFeatureRowSpec? = customFeatures.firstOrNull { it.id == featureId }
+    ?: spec.rows.filterIsInstance<CustomFeatureRowSpec>().firstOrNull { it.id == featureId }
+
 class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         widgetActionMutex.withLock {
@@ -1959,7 +1958,7 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
         // 1.5) Custom feature button → call its arbitrary service.
         if (ak != null && ak.startsWith("custom:")) {
             val featureId = ak.removePrefix("custom:")
-            val feature = parseCustomFeatures(prefs.safeString(FACT_CUSTOM_FEATURES)).find { it.id == featureId }
+            val feature = resolveWidgetCustomFeature(spec, parseCustomFeatures(prefs.safeString(FACT_CUSTOM_FEATURES)), featureId)
             if (feature == null || feature.type == "value") return
             val (cDomain, cService) = customFeatureService(feature)
             val cBody = buildCustomFeatureBody(feature, entityId)
@@ -2017,7 +2016,8 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
                 val toggleVal = prefs[androidx.datastore.preferences.core.booleanPreferencesKey("fact_toggle_${override.first}")] 
                     ?: spec.toggles.find { it.id == override.first }?.defaultValue 
                     ?: false
-                if (toggleVal) {
+                val toggle = spec.toggles.find { it.id == override.first }
+                if (toggleVal && evaluateSupported(toggle?.supportedIf, prefs)) {
                     effectiveAk = override.second
                 }
             }
@@ -2266,8 +2266,8 @@ class ButtonAction : androidx.glance.appwidget.action.ActionCallback {
                 params["entity_id"] = targetEntity
             }
 
-            val api = getStoredApi(context) ?: return
-            api.callService(parts[0], parts[1], params)
+            val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(glanceId)
+            WidgetActionRetryWorker.enqueue(context, widgetKey, appWidgetId, "button", parts[0], parts[1], params)
         } catch (e: Exception) {
             android.util.Log.e(WIDGET_LOG_TAG, "ButtonAction API call failed", e)
         }

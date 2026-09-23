@@ -21,14 +21,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.io.IOException
 
 class WidgetActionForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val sendMutex = Mutex()
 
     override fun onCreate() {
         super.onCreate()
@@ -58,7 +56,7 @@ class WidgetActionForegroundService : Service() {
         val fallbackPayload = intent.getStringExtra(EXTRA_PAYLOAD)
         serviceScope.launch {
             try {
-                sendMutex.withLock {
+                WidgetActionRetryWorker.sendMutex.withLock {
                     sendQueuedActions(queueName, fallbackPayload)
                 }
             } finally {
@@ -91,7 +89,14 @@ class WidgetActionForegroundService : Service() {
 
                 WidgetNetworkGate.reportSuccess()
                 WidgetSyncLogger.log(applicationContext, "ActionService: sent ${action.domain}.${action.service} for ${action.widgetKey}/${action.rowId}")
-                refreshWidget(action)
+                clearQueuedAction(action)
+                try {
+                    refreshWidget(action)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Action succeeded but widget refresh failed", e)
+                }
 
                 val latestRaw = action.queueName?.let { readQueuedRaw(it) }
                 if (latestRaw == null || latestRaw == raw) {
@@ -105,7 +110,7 @@ class WidgetActionForegroundService : Service() {
                 throw e
             } catch (e: Exception) {
                 WidgetNetworkGate.reportFailure(applicationContext, e, "foreground action[${action.widgetKey}:${action.rowId}]")
-                if (WidgetNetworkGate.isNetworkFailure(e)) {
+                if (WidgetNetworkGate.canRetryAction(e)) {
                     Log.w(TAG, "Foreground action network failure; WorkManager will retry", e)
                     return
                 }
@@ -137,6 +142,7 @@ class WidgetActionForegroundService : Service() {
         if (appWidgetId != null) {
             val glanceId = runCatching { GlanceAppWidgetManager(applicationContext).getGlanceIdBy(appWidgetId) }.getOrNull()
             if (glanceId != null) {
+                syncWidgetStateFromApi(applicationContext, action.widgetKey, glanceId, force = true, respectBackgroundRestriction = false)
                 FactoryGlanceAppWidget(action.widgetKey).update(applicationContext, glanceId)
             } else {
                 updateFactoryWidgets(applicationContext, action.widgetKey, appWidgetId, refreshFromApi = false)
@@ -208,17 +214,8 @@ class WidgetActionForegroundService : Service() {
 
     private fun bodyFromJson(raw: String): Map<String, Any> {
         if (raw.isBlank()) return emptyMap()
-        val json = JSONObject(raw)
-        val body = mutableMapOf<String, Any>()
-        val keys = json.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            val value = json.get(key)
-            if (value != JSONObject.NULL) {
-                body[key] = value
-            }
-        }
-        return body
+        val type = object : com.google.gson.reflect.TypeToken<Map<String, Any>>() {}.type
+        return com.google.gson.Gson().fromJson(raw, type)
     }
 
     private fun createNotificationChannel() {

@@ -2,11 +2,15 @@ package com.feldman.ha.widgets
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import com.feldman.ha.api.resetHomeAssistantConnections
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketException
@@ -23,6 +27,38 @@ object WidgetNetworkGate {
     @Volatile private var backoffUntilMs = 0L
     @Volatile private var failureCount = 0
     @Volatile private var lastLogTimeMs = 0L
+    private val networkChanges = MutableStateFlow(0L)
+    val networkVersion = networkChanges.asStateFlow()
+
+    fun observeNetwork(context: Context) {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return
+        connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            private var currentNetwork: Network? = null
+            private var readyNetwork: Network? = null
+
+            override fun onAvailable(network: Network) {
+                currentNetwork = network
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (network != currentNetwork || network == readyNetwork ||
+                    !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                    !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)) return
+                readyNetwork = network
+                reportSuccess()
+                resetHomeAssistantConnections()
+                networkChanges.value += 1
+            }
+
+            override fun onLost(network: Network) {
+                if (network != currentNetwork) return
+                currentNetwork = null
+                readyNetwork = null
+                resetHomeAssistantConnections()
+                networkChanges.value += 1
+            }
+        })
+    }
 
     @Synchronized
     fun canAttemptNetwork(context: Context, reason: String, respectBackoff: Boolean = true): Boolean {
@@ -41,7 +77,7 @@ object WidgetNetworkGate {
             context = context,
             reason = reason,
             respectBackoff = respectBackoff,
-            requireValidated = true,
+            requireValidated = false,
             blockRestrictedBackground = false
         )
     }
@@ -52,7 +88,7 @@ object WidgetNetworkGate {
             context = context,
             reason = reason,
             respectBackoff = respectBackoff,
-            requireValidated = true,
+            requireValidated = false,
             blockRestrictedBackground = false
         )
     }
@@ -112,6 +148,12 @@ object WidgetNetworkGate {
         }
         return false
     }
+
+    fun canRetryAction(throwable: Throwable): Boolean =
+        generateSequence(throwable) { it.cause }.any {
+            // A timeout or dropped socket can happen after HA already actuated the device.
+            it is UnknownHostException || it is ConnectException
+        }
 
     fun isNetworkFailure(throwable: Throwable): Boolean {
         var current: Throwable? = throwable
