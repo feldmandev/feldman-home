@@ -536,6 +536,11 @@ private fun StandbyHomeDashboard(
                             backoffMs = 2_000L
                             while (isActive && ws.isConnected) delay(3_000)
                         }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // No network or Home Assistant unreachable (e.g. token refresh failed): retry after backoff.
+                        android.util.Log.w("HA_WebSocket", "Connection attempt failed: ${e.message}")
                     } finally {
                         collectJob?.cancel()
                         activeWs?.disconnect()

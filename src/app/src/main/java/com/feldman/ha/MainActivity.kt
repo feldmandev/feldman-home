@@ -574,6 +574,11 @@ class MainActivity : ComponentActivity() {
                                                 com.feldman.ha.api.HaNetwork.generation.value == networkAtConnect
                                             ) delay(500)
                                         }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        // No network or Home Assistant unreachable (e.g. token refresh failed): retry after backoff.
+                                        android.util.Log.w("HA_WebSocket", "Connection attempt failed: ${e.message}")
                                     } finally {
                                         collectJob?.cancel()
                                         activeWs?.disconnect()

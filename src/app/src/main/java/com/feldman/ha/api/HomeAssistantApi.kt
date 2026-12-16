@@ -543,7 +543,16 @@ fun getStoredWebSocket(
 ): HomeAssistantWebSocket? {
     val appContext = context.applicationContext
     val prefs = HomeAssistantAuth.prefs(appContext)
-    val token = runBlocking { HomeAssistantAuth.currentAccessToken(appContext) }
+    val token = try {
+        runBlocking { HomeAssistantAuth.currentAccessToken(appContext) }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // Offline or Home Assistant unreachable while refreshing the token: report it as a
+        // connection failure instead of crashing the caller's coroutine.
+        onFailure?.invoke(e)
+        return null
+    }
     val url = prefs.getString("url", "http://homeassistant.local:8123/api/") ?: ""
     val normUrl = HomeAssistantAuth.normalizeHomeAssistantRootUrl(url)
     if (token.isBlank() || token == "demo" || normUrl == "demo" || url.trim().equals("demo", ignoreCase = true)) return null
