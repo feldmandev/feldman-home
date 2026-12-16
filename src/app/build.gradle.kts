@@ -24,6 +24,8 @@ navgraph {
 
 ksp {
     arg("navgraph.annotatedOnly", "true")
+    // App Control: one aggregated invoker for every @AppFunction in the app.
+    arg("appfunctions:aggregateAppFunctions", "true")
 }
 
 val navgraphRobolectricSources = layout.buildDirectory.dir("generated/navgraph/robolectric")
@@ -233,6 +235,9 @@ tasks.matching { it.name == "assembleRelease" }.configureEach {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
+        // The default module name, "FeldmanHome:app<Variant>", contains a colon. The AppFunctions
+        // compiler names a generated file after it, which exFAT (where this repo lives) rejects.
+        moduleName.set("feldman_home")
     }
 }
 
@@ -312,6 +317,11 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.work.runtime.ktx)
+
+    // App Control (Android AppFunctions): agent-callable actions and settings.
+    implementation(libs.androidx.appfunctions)
+    implementation(libs.androidx.appfunctions.service)
+    ksp(libs.androidx.appfunctions.compiler)
 }
 
 val definitionsFile = layout.projectDirectory.file("src/main/java/com/feldman/ha/widgets/WidgetDefinitions.kt")

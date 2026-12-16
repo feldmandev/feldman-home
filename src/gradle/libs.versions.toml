@@ -1,4 +1,5 @@
 [versions]
+androidxAppfunctions = "1.0.0-alpha09"
 activityCompose = "1.13.0"
 agp = "9.3.1"
 composeBom = "2026.06.01"
@@ -39,6 +40,9 @@ workRuntimeKtx = "2.11.2"
 biometric = "1.4.0-alpha07"
 
 [libraries]
+androidx-appfunctions = { module = "androidx.appfunctions:appfunctions", version.ref = "androidxAppfunctions" }
+androidx-appfunctions-service = { module = "androidx.appfunctions:appfunctions-service", version.ref = "androidxAppfunctions" }
+androidx-appfunctions-compiler = { module = "androidx.appfunctions:appfunctions-compiler", version.ref = "androidxAppfunctions" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }

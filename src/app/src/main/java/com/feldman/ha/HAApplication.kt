@@ -7,6 +7,15 @@ import android.os.Build
 import androidx.collection.intSetOf
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.appfunctions.service.AppFunctionConfiguration
+import com.feldman.ha.appfunctions.AppSettingsRepository
+import com.feldman.ha.appfunctions.HomeAssistantFunctions
+import com.feldman.ha.appfunctions.HomeAssistantGateway
+import com.feldman.ha.appfunctions.ScreensaverCardsStore
+import com.feldman.ha.appfunctions.ScreensaverFunctions
+import com.feldman.ha.appfunctions.SettingsFunctions
+import com.feldman.ha.appfunctions.SharedPreferencesCardsStore
+import com.feldman.ha.appfunctions.WidgetFunctions
 import com.feldman.ha.api.HaNetwork
 import com.feldman.ha.mobile.MobileAppRegistration
 import com.feldman.ha.mobile.MobileAppSensorService
@@ -22,7 +31,27 @@ import kotlinx.coroutines.launch
 import kotlin.reflect.KClass
 import androidx.core.content.edit
 
-class HAApplication : Application() {
+class HAApplication : Application(), AppFunctionConfiguration.Provider {
+
+    /**
+     * App Control (Android AppFunctions). The function classes take the app's own state holders,
+     * so the platform must build them through these factories rather than a no-argument
+     * constructor.
+     */
+    override val appFunctionConfiguration: AppFunctionConfiguration
+        get() {
+            val gateway = HomeAssistantGateway(this)
+            val screensaverCards = ScreensaverCardsStore(
+                SharedPreferencesCardsStore(getSharedPreferences(ScreensaverCardsStore.PREFS_NAME, MODE_PRIVATE))
+            )
+            return AppFunctionConfiguration.Builder()
+                .addEnclosingClassFactory(HomeAssistantFunctions::class.java) { HomeAssistantFunctions(gateway) }
+                .addEnclosingClassFactory(SettingsFunctions::class.java) { SettingsFunctions(AppSettingsRepository(this)) }
+                .addEnclosingClassFactory(ScreensaverFunctions::class.java) { ScreensaverFunctions(screensaverCards, gateway) }
+                .addEnclosingClassFactory(WidgetFunctions::class.java) { WidgetFunctions(this, gateway) }
+                .build()
+        }
+
     override fun onCreate() {
         super.onCreate()
 
