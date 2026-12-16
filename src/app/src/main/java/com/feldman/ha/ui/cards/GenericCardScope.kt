@@ -232,7 +232,7 @@ class GenericCardScopeImpl : GenericCardScope {
                     Icon(decIcon, contentDescription = "dec", tint = colorScheme.primary, modifier = Modifier.size(24.dp))
                 }
                 Text(
-                    text = "${count()}°C",              // ← live value every recomposition
+                    text = "${count()}°",
                     fontSize = 20.sp,
                     color = colorScheme.onSurface,
                     maxLines = 1,

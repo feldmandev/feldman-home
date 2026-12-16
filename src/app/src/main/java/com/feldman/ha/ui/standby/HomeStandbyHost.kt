@@ -1,5 +1,6 @@
 package com.feldman.ha.ui.standby
 
+import com.feldman.ha.SharedMoshi
 import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.foundation.background
@@ -61,11 +62,7 @@ import com.feldman.ha.ui.navigation.LocalAppState
 import com.feldman.ha.ui.pages.SetupPage
 import com.feldman.ha.widgets.WidgetNetworkGate
 import com.feldman.ha.widgets.WidgetRegistry
-import com.feldman.motion.MotionLevel
-import com.feldman.motion.ThemeRepository
-import com.feldman.motion.navigation.DestBackStack
-import com.feldman.motion.navigation.rememberMotionNavigationState
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import kotlinx.coroutines.*
@@ -247,7 +244,7 @@ private fun StandbyHomeDashboard(
                     Map::class.java, String::class.java,
                     Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
                 )
-                val adapter = Moshi.Builder().build().adapter<Map<String, Map<String, Any>>>(type)
+                val adapter = SharedMoshi.adapter<Map<String, Map<String, Any>>>(type)
                 val existing = cardsPrefs.getString("card_cfg_v2", null)
                     ?.let { runCatching { adapter.fromJson(it) }.getOrNull() } ?: emptyMap()
                 val seeded = existing + (id to (newClockCardConfig() + mapOf(
@@ -272,10 +269,10 @@ private fun StandbyHomeDashboard(
             Map::class.java, String::class.java,
             Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
         )
-        Moshi.Builder().build().adapter<Map<String, Map<String, Any>>>(type)
+        SharedMoshi.adapter<Map<String, Map<String, Any>>>(type)
     }
     val nameAdapter = remember {
-        Moshi.Builder().build().adapter<Map<String, String>>(
+        SharedMoshi.adapter<Map<String, String>>(
             Types.newParameterizedType(Map::class.java, String::class.java, String::class.java)
         )
     }
@@ -582,7 +579,7 @@ private fun StandbyHomeDashboard(
     }
 
     // ── Navigation: the same destinations Home registers, without its bottom bar ──
-    val backStack = remember { DestBackStack(AppDest.Dashboard()) }
+    val backStack = remember { MotionDestBackStack(AppDest.Dashboard()) }
     val destinations = remember(frigateUrl, token, baseUrl) {
         listOf(
             AppDest.Dashboard(),
@@ -600,7 +597,7 @@ private fun StandbyHomeDashboard(
         )
     }
     val currentScreen = backStack.backStack.lastOrNull() ?: AppDest.Dashboard()
-    val motionLevel by remember(context) { ThemeRepository(context).motionLevel }
+    val motionLevel by remember(context) { MotionThemeRepository(context).motionLevel }
         .collectAsState(initial = MotionLevel.MEDIUM)
     val navigationState = rememberMotionNavigationState(
         backStack = backStack.backStack,

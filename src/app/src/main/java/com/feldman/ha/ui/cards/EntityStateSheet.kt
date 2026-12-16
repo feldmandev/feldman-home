@@ -113,13 +113,7 @@ import com.feldman.ha.widgets.SheetSpec
 import com.feldman.ha.widgets.WidgetSpec
 import com.feldman.ha.widgets.mergePickerOptions
 import com.feldman.ha.widgets.pickerOptionMatches
-import com.feldman.motion.DropdownSettingsItem
-import com.feldman.motion.MotionButton
-import com.feldman.motion.MotionButtonState
-import com.feldman.motion.MotionLevel
-import com.feldman.motion.SymbolAxes
-import com.feldman.motion.ThemeRepository
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -540,8 +534,11 @@ private fun FactorySheetContent(
     val buttonsBlocks = sheet.blocks.filterIsInstance<SheetButtonsSpec>()
     val hasCardRows = sheet.blocks.any { it is SheetCardRowsSpec }
 
+    val unitContext = LocalContext.current
+    val serverTemperatureUnit = com.feldman.ha.api.rememberHaTemperatureUnit(unitContext)
     val renderData: @Composable (SheetDataSpec) -> Unit = { block ->
-        val unit = block.unitAttr?.let { entity.attributes[it]?.toString() } ?: block.unitDefault
+        val rawUnit = block.unitAttr?.let { entity.attributes[it]?.toString() } ?: block.unitDefault
+        val unit = if (rawUnit == com.feldman.ha.api.HaUnits.TEMPERATURE) serverTemperatureUnit else rawUnit
         // The pseudo-attribute "state" reads the entity state itself, prettified.
         val raw: Any? = if (block.attribute == "state") {
             entity.state.replace("_", " ").replaceFirstChar { it.uppercase() }
@@ -702,7 +699,9 @@ private fun SheetHero(
         .let { if (it > min) it else min + 1.0 }
     val step = (block.stepAttr?.let { entity.attributes[it].asDoubleOrNull() } ?: block.stepDefault)
         .takeIf { it > 0.0 } ?: 1.0
-    val unit = block.unitAttr?.let { entity.attributes[it]?.toString() } ?: block.unitDefault
+    val serverTemperatureUnit = com.feldman.ha.api.rememberHaTemperatureUnit(LocalContext.current)
+    val rawUnit = block.unitAttr?.let { entity.attributes[it]?.toString() } ?: block.unitDefault
+    val unit = if (rawUnit == com.feldman.ha.api.HaUnits.TEMPERATURE) serverTemperatureUnit else rawUnit
 
     fun initialValue(): Double {
         val raw = entity.attributes[block.valueAttr].asDoubleOrNull()
@@ -1048,8 +1047,8 @@ private fun RoundTemperatureButton(
     val defaultState = MotionButtonState(
         backgroundColor = scheme.primary,
         contentColor = scheme.onPrimary,
-        cornerRadius = 100f,
-        symbolAxes = SymbolAxes(weight = 350, fill = 0f, grad = 0f, opsz = 24f),
+        cornerPercent = 100f,
+        symbolAxes = MotionSymbolAxes(weight = 350, fill = 0f, grad = 0f, opsz = 24f),
         outlineWidth = 0.dp,
         outlineColor = Color.Transparent
     )
@@ -1066,14 +1065,11 @@ private fun RoundTemperatureButton(
         icon = icon,
         enabled = enabled,
         onClick = onClick,
-        height = 48.dp,
-        width = animatedWidth,
-        iconSize = 24.dp,
         contentPadding = PaddingValues(0.dp),
-        defaultState = defaultState,
-        defaultPressedState = defaultState.copy(
-            symbolAxes = SymbolAxes(weight = 520, fill = 0f, grad = 0f, opsz = 24f)
-        )
+        states = MotionButtonDefaults.states(default = defaultState, defaultPressed = defaultState.copy(
+            symbolAxes = MotionSymbolAxes(weight = 520, fill = 0f, grad = 0f, opsz = 24f)
+        )),
+        sizes = MotionButtonDefaults.sizes(height = 48.dp, width = animatedWidth, iconSize = 24.dp)
     )
 }
 
@@ -1088,8 +1084,6 @@ private fun ClimateDropdownSection(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val themeRepository = remember(context) { ThemeRepository(context) }
-    val motionLevel by themeRepository.motionLevel.collectAsState(initial = MotionLevel.MEDIUM)
     val effectiveOptions = remember(rowId, options, selectedId) {
         if (selectedId.isNullOrBlank() || options.any { pickerOptionMatches(rowId, it.id, selectedId) }) {
             options
@@ -1121,19 +1115,18 @@ private fun ClimateDropdownSection(
 
     MaterialTheme(colorScheme = dropdownColorScheme) {
         if (LocalPopupsAllowed.current) {
-            DropdownSettingsItem(
+            MotionDropdownSettingsItem(
                 label = label,
                 options = labels,
                 selected = selectedLabel,
                 onSelected = { pickedLabel ->
                     val pickedIndex = labels.indexOf(pickedLabel)
-                    val pickedOption = effectiveOptions.getOrNull(pickedIndex) ?: return@DropdownSettingsItem
+                    val pickedOption = effectiveOptions.getOrNull(pickedIndex) ?: return@MotionDropdownSettingsItem
                     if (!pickerOptionMatches(rowId, pickedOption.id, selectedId)) onPick(pickedOption.id)
                 },
                 icons = iconPainters,
                 leadingIcon = leadingIcon,
-                padding = 0.dp,
-                motionLevel = motionLevel,
+                contentPadding = 0.dp,
                 modifier = modifier.fillMaxWidth()
             )
         } else {

@@ -34,9 +34,11 @@ object HomeAssistantAuth {
     private const val DEFAULT_HA_URL = "http://homeassistant.local:8123/api/"
     private const val REFRESH_SKEW_MS = 60_000L
 
-    private val client = OkHttpClient.Builder()
-        .callTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient by lazy {
+        HaNetwork.client.newBuilder()
+            .callTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
     private val refreshMutex = Mutex()
 
     fun prefs(context: Context): SharedPreferences =

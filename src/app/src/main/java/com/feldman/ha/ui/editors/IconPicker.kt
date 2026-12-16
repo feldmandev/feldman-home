@@ -17,7 +17,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 import com.feldman.ha.ui.dashboard.FullScreenAddPage
 import com.feldman.ha.ui.cards.resolveDrawableIcon
 

@@ -1,5 +1,7 @@
 package com.feldman.ha.widgets
 
+import com.feldman.ha.api.HaUnits
+
 import com.feldman.ha.R
 
 /**
@@ -201,7 +203,7 @@ object WidgetDefinitions {
                 domain = "climate",
                 configureQuery = ConfigureQuery("climate."),
                 rows = listOf(
-                    DataRowSpec("current_temperature", label = "Current", unit = "°C"),
+                    DataRowSpec("current_temperature", label = "Current", unit = HaUnits.TEMPERATURE),
                     CounterRowSpec("temperature", decIcon = "remove", incIcon = "add"),
                     PickerRowSpec(
                         id = "hvac_mode",
@@ -326,8 +328,7 @@ object WidgetDefinitions {
                             id = "current_temp",
                             label = "Current temperature",
                             attribute = "current_temperature",
-                            unitAttr = "temperature_unit",
-                            unitDefault = "\u00B0C"
+                            unitDefault = HaUnits.TEMPERATURE
                         ),
                         SheetHeroSpec(
                             id = "dial",
@@ -337,7 +338,7 @@ object WidgetDefinitions {
                             currentAttr = "current_temperature",
                             minAttr = "min_temp", maxAttr = "max_temp", stepAttr = "target_temp_step",
                             minDefault = 16.0, maxDefault = 30.0, stepDefault = 1.0,
-                            unitAttr = "temperature_unit", unitDefault = "\u00B0C",
+                            unitDefault = HaUnits.TEMPERATURE,
                             actionKey = "setCounter:temperature"
                         ),
                         SheetDropdownSpec("hvac_mode", "Mode", optionsAttr = "hvac_modes", valueAttr = null, actionKey = "pick:hvac_mode", optionsFromRow = "hvac_mode", accent = SheetAccent.CLIMATE_MODE),
@@ -512,7 +513,7 @@ object WidgetDefinitions {
                     ButtonsRowSpec(
                         id = "actions",
                         buttons = listOf(
-                            WidgetButtonSpec("open", "Open", "door_open", "open"),
+                            WidgetButtonSpec("open", "Open", "door_open", "open", supportedIf = SupportedLogic("supported_features", bitmask = LOCK_FEATURE_OPEN)),
                         ),
                         hiddenIfToggle = "unlock_opens",
                         hiddenIfStates = listOf("locking", "unlocking", "opening", "closing")

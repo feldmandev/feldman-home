@@ -24,8 +24,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.feldman.motion.ReorderableColumn
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 
 /** One row in the picker-options editor: option id, display label, and current hidden state. */
 data class PickerOptionItem(val id: String, val label: String, val hidden: Boolean)
@@ -47,7 +46,7 @@ fun PickerOptionsEditor(
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
-    ReorderableColumn(
+    MotionReorderableColumn(
         list = items,
         onSettle = { from, to ->
             if (from != to) onMove(from, to)
@@ -57,7 +56,7 @@ fun PickerOptionsEditor(
         verticalArrangement = Arrangement.spacedBy(2.dp),
         modifier = modifier.fillMaxWidth()
     ) { _, item, isDragging, visualIndex ->
-        ReorderableItem {
+        MotionReorderableItem {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier

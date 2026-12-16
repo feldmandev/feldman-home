@@ -135,8 +135,8 @@ extensions.configure<ApplicationExtension> {
         applicationId = "com.feldman.ha"
         minSdk = 31
         targetSdk = 37
-        versionCode = 9
-        versionName = "1.0.2"
+        versionCode = 10
+        versionName = "1.0.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -173,6 +173,13 @@ extensions.configure<ApplicationExtension> {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Map renderer from Motion, unused by this app.
+            excludes += "**/libmotion_map_meshes.so"
         }
     }
 
@@ -296,7 +303,10 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
 
     implementation(libs.material.kolor)
-    implementation(libs.motionbutton)
+    implementation(libs.motion) {
+        // Motion's map components are unused here; MapLibre would add native libraries to the APK.
+        exclude(group = "org.maplibre.gl")
+    }
 
 
     implementation(libs.coil.compose)

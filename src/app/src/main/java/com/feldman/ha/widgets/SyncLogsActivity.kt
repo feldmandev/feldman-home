@@ -10,15 +10,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.feldman.motion.AppTheme
-import com.feldman.motion.SettingsScaffold
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 
 class SyncLogsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            AppTheme {
+            MotionTheme {
                 LogViewer()
             }
         }
@@ -31,7 +29,7 @@ private fun LogViewer() {
     val context = LocalContext.current
     var logs by remember { mutableStateOf(WidgetSyncLogger.getLogs(context)) }
     
-    SettingsScaffold(
+    MotionScaffold(
         title = "Sync Logs",
         topBar = {
             CenterAlignedTopAppBar(
@@ -64,15 +62,15 @@ private fun LogViewer() {
                 .take(300) 
         }
         
-        title("Recent History")
-        section {
+        Title("Recent History")
+        Section {
             if (logLines.isEmpty()) {
-                item {
+                Item {
                     Text("No logs found.", modifier = Modifier.padding(16.dp))
                 }
             } else {
                 logLines.forEach { line ->
-                    item {
+                    Item {
                         Text(
                             text = line,
                             style = MaterialTheme.typography.bodySmall,

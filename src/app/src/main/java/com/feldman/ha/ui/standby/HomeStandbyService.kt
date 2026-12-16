@@ -15,7 +15,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.feldman.motion.AppTheme
+import com.feldman.motion.*
 
 class HomeStandbyService :
     DreamService(),
@@ -65,7 +65,7 @@ class HomeStandbyService :
         }
         val content = ComposeView(this).apply {
             setContent {
-                AppTheme {
+                MotionTheme {
                     HomeStandbyHost(
                         onDismiss = ::finish,
                         isInteractive = false,

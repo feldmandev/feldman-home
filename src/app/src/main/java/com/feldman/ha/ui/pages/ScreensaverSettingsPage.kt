@@ -15,15 +15,13 @@ import com.feldman.ha.ui.standby.HomeStandbyCardStyle
 import com.feldman.ha.ui.standby.HomeStandbyOrientation
 import com.feldman.ha.ui.standby.HomeStandbyPreferences
 import com.feldman.ha.ui.standby.HomeStandbyPreviewActivity
-import com.feldman.motion.SettingsScaffold
-import com.feldman.motion.isDarkTheme
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScreensaverSettingsPage(onBack: () -> Unit) {
     val context = LocalContext.current
-    val isDark = isDarkTheme()
+    val isDark = isMotionDarkTheme()
     var orientation by remember {
         mutableIntStateOf(HomeStandbyPreferences.orientation(context).ordinal)
     }
@@ -31,28 +29,27 @@ fun ScreensaverSettingsPage(onBack: () -> Unit) {
         mutableIntStateOf(HomeStandbyPreferences.cardStyle(context).ordinal)
     }
 
-    SettingsScaffold(
+    MotionScaffold(
         title = "Screensaver",
-        scaffoldModifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         topBar = { SettingsTopBar("Screensaver", onBack) }
     ) {
-        title("Dashboard")
-        section {
-            pageItem(
+        Title("Dashboard")
+        Section {
+            PageItem(
                 title = "Customize dashboard",
                 description = "Choose and arrange cards shown in standby",
                 icon = rememberSymbolPainter("dashboard"),
-                backgroundColor = SettingsCategoryColor.SCREENSAVER.container(isDark),
-                iconColor = SettingsCategoryColor.SCREENSAVER.content(isDark),
+                iconStyle = MotionSectionDefaults.iconStyle(containerColor = SettingsCategoryColor.SCREENSAVER.container(isDark), contentColor = SettingsCategoryColor.SCREENSAVER.content(isDark)),
                 onClick = {
                     context.startActivity(Intent(context, HomeStandbyPreviewActivity::class.java))
                 }
             )
         }
 
-        title("Orientation")
-        section {
-            segmentedPickerItem(
+        Title("Orientation")
+        Section {
+            SegmentedPickerItem(
                 options = listOf("Auto", "Portrait", "Landscape"),
                 icons = listOf(
                     rememberSymbolPainter("screen_rotation"),
@@ -70,9 +67,9 @@ fun ScreensaverSettingsPage(onBack: () -> Unit) {
             )
         }
 
-        title("Cards")
-        section {
-            segmentedPickerItem(
+        Title("Cards")
+        Section {
+            SegmentedPickerItem(
                 options = listOf("Filled", "Outlined"),
                 icons = listOf(
                     rememberSymbolPainter("view_agenda"),
@@ -89,14 +86,13 @@ fun ScreensaverSettingsPage(onBack: () -> Unit) {
             )
         }
 
-        title("Android")
-        section {
-            pageItem(
+        Title("Android")
+        Section {
+            PageItem(
                 title = "Screensaver settings",
                 description = "Select Feldman Home and choose when it starts",
                 icon = rememberSymbolPainter("settings_display"),
-                backgroundColor = SettingsCategoryColor.DEVICE.container(isDark),
-                iconColor = SettingsCategoryColor.DEVICE.content(isDark),
+                iconStyle = MotionSectionDefaults.iconStyle(containerColor = SettingsCategoryColor.DEVICE.container(isDark), contentColor = SettingsCategoryColor.DEVICE.content(isDark)),
                 onClick = {
                     val dreamSettings = Intent(Settings.ACTION_DREAM_SETTINGS)
                     val destination = if (dreamSettings.resolveActivity(context.packageManager) != null) {

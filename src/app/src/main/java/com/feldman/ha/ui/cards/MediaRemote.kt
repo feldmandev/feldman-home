@@ -41,11 +41,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.feldman.ha.api.HomeAssistantApi
 import com.feldman.ha.data.HAEntity
 import com.feldman.ha.ui.navigation.LocalAppState
-import com.feldman.motion.MotionButton
-import com.feldman.motion.MotionButtonState
-import com.feldman.motion.MotionLevel
-import com.feldman.motion.ThemeRepository
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -166,7 +162,7 @@ fun MediaRemoteRow(
     // Render exactly like a custom-feature button row (AppCustomFeatureRow's button): a
     // full-width MotionButton with the same colors, icon size and theme-driven motion.
     val context = LocalContext.current
-    val themeRepository = remember(context) { ThemeRepository(context) }
+    val themeRepository = remember(context) { MotionThemeRepository(context) }
     val motionLevel by themeRepository.motionLevel.collectAsState(initial = MotionLevel.MEDIUM)
 
     MotionButton(
@@ -176,15 +172,13 @@ fun MediaRemoteRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(50.dp),
-        fontSize = 15.sp,
-        iconSize = 20.dp,
-        motionLevel = motionLevel,
-        defaultState = MotionButtonState(
+        states = MotionButtonDefaults.states(default = MotionButtonState(
             backgroundColor = colors.buttonBackground,
             contentColor = colors.onBackground,
             outlineWidth = 0.dp,
             outlineColor = Color.Transparent,
-        ),
+        )),
+        sizes = MotionButtonDefaults.sizes(fontSize = 15.sp, iconSize = 20.dp)
     )
 
     if (showRemote) {

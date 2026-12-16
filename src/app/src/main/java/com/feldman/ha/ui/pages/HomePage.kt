@@ -69,11 +69,8 @@ import com.feldman.ha.ui.camera.FACTORY_CAMERA_SOURCE_KEY
 import com.feldman.ha.ui.camera.factoryConfigForCameraCard
 import com.feldman.ha.ui.camera.loadCameraCards
 import com.feldman.ha.widgets.CameraSnapshotWorker
-import com.feldman.motion.navigation.Navigator
+import com.feldman.motion.*
 import androidx.compose.ui.unit.sp
-import com.feldman.motion.MotionButton
-import com.feldman.motion.MotionButtonState
-import com.feldman.motion.rememberSymbolPainter
 import androidx.compose.ui.platform.LocalConfiguration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -303,7 +300,7 @@ fun HomePage(
     loadFailed: Boolean,
     refreshCountdown: Int = 30,
     onRetryLoad: () -> Unit,
-    onNavigate: Navigator,
+    onNavigate: MotionNavigator,
     selectedLandscape: MutableList<HAEntity>,
     onAddEntity: (HAEntity) -> Unit,
     onRemoveEntity: (HAEntity) -> Unit,
@@ -793,16 +790,13 @@ fun HomePage(
                         text = "Refresh",
                         icon = "refresh",
                         onClick = onRetryLoad,
-                        width = 180.dp,
-                        height = 64.dp,
-                        fontSize = 18.sp,
-                        iconSize = 24.dp,
-                        defaultState = MotionButtonState(
+                        states = MotionButtonDefaults.states(default = MotionButtonState(
                             backgroundColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                             outlineWidth = 0.dp,
                             outlineColor = MaterialTheme.colorScheme.outline
-                        )
+                        )),
+                        sizes = MotionButtonDefaults.sizes(width = 180.dp, height = 64.dp, fontSize = 18.sp, iconSize = 24.dp)
                     )
                 }
             } else {
@@ -848,6 +842,9 @@ fun HomePage(
                         ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (visibleCards.isEmpty() && !edit && showTopBar) {
+                        DashboardEmptyState(onAddCards = { showPicker = true })
+                    }
                     // One grid for ALL card types, so any card can be dragged anywhere.
                     ReorderableDashboardGrid(
                         items = visibleCards,
@@ -1844,7 +1841,7 @@ private fun DashboardCard(
     allEntities: List<HAEntity>,
     onActiveCardKeyChange: (String?) -> Unit,
     onRefresh: () -> Unit,
-    onNavigate: Navigator,
+    onNavigate: MotionNavigator,
     minimumSpanY: Int,
     onMinimumSpanYChanged: (Int) -> Unit,
     onOpenSheet: (androidx.compose.ui.layout.LayoutCoordinates, Offset) -> Unit
@@ -2345,4 +2342,55 @@ private fun migrateLegacyButtonCards(
         .remove("button_cards_v1")
         .apply()
     return ids.isNotEmpty()
+}
+
+/** Shown on a dashboard page with no cards, so a new install says what to do next. */
+@Composable
+private fun DashboardEmptyState(onAddCards: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 96.dp, start = 24.dp, end = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(88.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = rememberSymbolPainter("dashboard_customize"),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(40.dp)
+            )
+        }
+        Text(
+            text = "No cards yet",
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = "Add lights, climate, locks and more from Home Assistant.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+        Spacer(Modifier.height(8.dp))
+        MotionButton(
+            text = "Add cards",
+            icon = "add",
+            onClick = onAddCards,
+            states = MotionButtonDefaults.states(default = MotionButtonState(
+                backgroundColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                outlineWidth = 0.dp,
+                outlineColor = MaterialTheme.colorScheme.outline
+            )),
+            sizes = MotionButtonDefaults.sizes(width = 200.dp, height = 56.dp, fontSize = 18.sp, iconSize = 22.dp)
+        )
+    }
 }

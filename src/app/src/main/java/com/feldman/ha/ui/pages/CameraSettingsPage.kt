@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.feldman.ha.api.HomeAssistantAuth
 import com.feldman.ha.api.HomeAssistantOAuthSession
 import com.feldman.ha.ui.setup.normalizeOptionalNetworkUrl
-import com.feldman.motion.SettingsScaffold
+import com.feldman.motion.*
 import androidx.compose.ui.platform.LocalContext
 
 /**
@@ -44,14 +44,14 @@ fun CameraSettingsPage(
     var frigateUrl by remember(initialFrigateUrl) { mutableStateOf(initialFrigateUrl) }
 
     Box(Modifier.fillMaxSize()) {
-        SettingsScaffold(
+        MotionScaffold(
             title = "Cameras",
-            scaffoldModifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize(),
             topBar = { SettingsTopBar("Cameras", onBack) }
         ) {
-            title("Frigate")
-            section {
-                item(padding = 16.dp) {
+            Title("Frigate")
+            Section {
+                Item(padding = 16.dp) {
                     SettingsTextField(
                         value = frigateUrl,
                         onValueChange = { frigateUrl = it },
@@ -62,7 +62,7 @@ fun CameraSettingsPage(
                         )
                     )
                 }
-                item(padding = 16.dp) {
+                Item(padding = 16.dp) {
                     Text(
                         text = "Point this at your Frigate instance to browse its cameras and recordings. " +
                             "Home Assistant cameras work without it.",
@@ -72,7 +72,7 @@ fun CameraSettingsPage(
                 }
             }
 
-            item { Spacer(Modifier.height(128.dp)) }
+            Item { Spacer(Modifier.height(128.dp)) }
         }
 
         SettingsSaveDock(

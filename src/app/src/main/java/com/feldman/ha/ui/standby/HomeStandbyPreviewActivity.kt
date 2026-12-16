@@ -7,7 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.feldman.motion.AppTheme
+import com.feldman.motion.*
 
 class HomeStandbyPreviewActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -26,7 +26,7 @@ class HomeStandbyPreviewActivity : ComponentActivity() {
         }
 
         setContent {
-            AppTheme {
+            MotionTheme {
                 HomeStandbyHost(
                     onDismiss = ::finish,
                     isInteractive = true,

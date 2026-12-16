@@ -142,6 +142,23 @@ val FACT_OPTIMISTIC_INT = intPreferencesKey("fact_optimistic_int")
 val FACT_OPTIMISTIC_STRING = stringPreferencesKey("fact_optimistic_string")
 val FACT_OPTIMISTIC_ROLLBACK_INT = intPreferencesKey("fact_optimistic_rollback_int")
 val FACT_OPTIMISTIC_ROLLBACK_STRING = stringPreferencesKey("fact_optimistic_rollback_string")
+/** When the optimistic value was written. Past [OPTIMISTIC_TTL_MS] the server's value wins. */
+val FACT_OPTIMISTIC_AT = longPreferencesKey("fact_optimistic_at")
+
+/**
+ * How long a tapped value is shown before Home Assistant must confirm it. Without a limit, a
+ * value the server never echoed back exactly (an unlock that became "unlocked", a thermostat
+ * that clamped 72 to 71.5) stayed on the widget forever.
+ */
+const val OPTIMISTIC_TTL_MS = 8_000L
+
+/** Attributes an entity drops when they stop applying; a stale copy must not outlive them. */
+private val CLEARABLE_ATTRS = setOf(
+    "temperature", "target_temp_low", "target_temp_high", "target_humidity",
+    "current_temperature", "current_humidity", "hvac_action", "fan_mode", "preset_mode",
+    "swing_mode", "percentage", "brightness", "color_temp_kelvin", "rgb_color", "effect",
+    "current_position", "media_title", "media_artist", "source"
+)
 val FACT_ROW_ORDER = stringPreferencesKey("fact_row_order")
 val FACT_REMOVED_ROWS = stringPreferencesKey("fact_removed_rows")
 val FACT_REQUIRE_AUTH = booleanPreferencesKey("fact_require_auth")
@@ -171,6 +188,8 @@ fun pickerIconKey(rowId: String, optionId: String) = stringPreferencesKey("fact_
 fun pickerOptionOrderKey(rowId: String) = stringPreferencesKey("fact_picker_order_$rowId")
 fun rowMinKey(rowId: String) = intPreferencesKey("fact_row_min_$rowId")
 fun rowMaxKey(rowId: String) = intPreferencesKey("fact_row_max_$rowId")
+/** A counter's value as a decimal string ("22.5"), kept apart from the legacy integer key. */
+fun counterValueKey(rowId: String) = stringPreferencesKey("fact_counter_$rowId")
 
 private fun counterMinAttribute(rowId: String): String =
     if (rowId == "target_humidity") "min_humidity" else "min_temp"
@@ -203,28 +222,53 @@ private fun MutablePreferences.clearOptimisticRow(rowId: String) {
         remove(FACT_OPTIMISTIC_STRING)
         remove(FACT_OPTIMISTIC_ROLLBACK_INT)
         remove(FACT_OPTIMISTIC_ROLLBACK_STRING)
+        remove(FACT_OPTIMISTIC_AT)
     }
+}
+
+private fun Preferences.optimisticExpired(): Boolean {
+    val at = this[FACT_OPTIMISTIC_AT] ?: this[FACT_LAST_INTERACTION] ?: 0L
+    return System.currentTimeMillis() - at > OPTIMISTIC_TTL_MS
 }
 
 private fun MutablePreferences.writeOptimisticAwareInt(rowId: String, remoteValue: Int) {
     val optimisticValue = safeInt(FACT_OPTIMISTIC_INT)
-    if (this[FACT_OPTIMISTIC_ROW] == rowId && optimisticValue != null) {
+    if (this[FACT_OPTIMISTIC_ROW] == rowId && optimisticValue != null && !optimisticExpired()) {
         this[rowKey(rowId)] = optimisticValue
         if (remoteValue == optimisticValue) clearOptimisticRow(rowId)
     } else {
+        clearOptimisticRow(rowId)
         this[rowKey(rowId)] = remoteValue
     }
 }
 
-private fun MutablePreferences.writeOptimisticAwareString(rowId: String, remoteValue: String) {
+/**
+ * Writes the server's value unless a tap on this row is still waiting to be confirmed.
+ * [aliases] maps server states onto option ids ("unlocked" -> "unlock"), so a lock that
+ * reached the tapped state counts as confirmed.
+ */
+private fun MutablePreferences.writeOptimisticAwareString(
+    rowId: String,
+    remoteValue: String,
+    aliases: Map<String, String> = emptyMap(),
+    key: androidx.datastore.preferences.core.Preferences.Key<String> = rowStringKey(rowId)
+) {
     val optimisticValue = safeString(FACT_OPTIMISTIC_STRING)
-    if (this[FACT_OPTIMISTIC_ROW] == rowId && optimisticValue != null) {
-        this[rowStringKey(rowId)] = optimisticValue
-        if (remoteValue == optimisticValue) clearOptimisticRow(rowId)
+    if (this[FACT_OPTIMISTIC_ROW] == rowId && optimisticValue != null && !optimisticExpired()) {
+        this[key] = optimisticValue
+        val confirmed = remoteValue == optimisticValue ||
+            aliases[remoteValue] == optimisticValue ||
+            CounterMath.sameValue(remoteValue, optimisticValue)
+        if (confirmed) clearOptimisticRow(rowId)
     } else {
-        this[rowStringKey(rowId)] = remoteValue
+        clearOptimisticRow(rowId)
+        this[key] = remoteValue
     }
 }
+
+/** Reads a stored attribute ("attr_min_temp") as a number. */
+internal fun Preferences.attrDouble(name: String): Double? =
+    safeString(stringPreferencesKey("attr_$name"))?.takeIf { it.isNotBlank() && it != "null" }?.toDoubleOrNull()
 
 private fun Preferences.currentPickerIcon(spec: WidgetSpec): Any? {
     val row = spec.rows.filterIsInstance<PickerRowSpec>().firstOrNull() ?: return null
@@ -825,30 +869,44 @@ fun mapHAEntityToPreferences(state: HAEntity, spec: WidgetSpec, prefs: androidx.
         }
     }
 
+    // Attributes Home Assistant dropped (a thermostat switched off loses its target) must not
+    // linger from the previous sync, or the widget keeps acting on a value that is gone.
+    val presentAttrKeys = state.attributes.keys.mapTo(HashSet()) { "attr_$it" }
+    prefs.asMap().keys
+        .filter { it.name.startsWith("attr_") && it.name !in presentAttrKeys && it.name.removePrefix("attr_") in CLEARABLE_ATTRS }
+        .forEach { prefs.remove(it) }
+
     var mappedCount = 0
     spec.rows.forEach { row ->
+        if (row is CounterRowSpec) {
+            val raw = CounterMath.parse(state.attributes[row.id])
+            if (raw != null) {
+                prefs.writeOptimisticAwareString(row.id, CounterMath.format(raw), key = counterValueKey(row.id))
+                prefs.writeOptimisticAwareInt(row.id, raw.toInt())
+                mappedCount++
+            } else {
+                prefs.remove(counterValueKey(row.id))
+            }
+        }
         val attrName = row.id
         val attrVal = state.attributes[attrName] ?: state.attributes[attrName.lowercase()]
             ?: if (attrName == "state" || attrName == "hvac_mode") state.state else null
 
         if (attrVal != null) {
             Log.d(WIDGET_LOG_TAG, "sync[${spec.key}]: mapping row=${row.id} attr=$attrName val=$attrVal (${attrVal::class.simpleName})")
-            when (attrVal) {
-                is Number -> {
-                    if (row is DataRowSpec) prefs[rowStringKey(row.id)] = attrVal.toString()
+            when {
+                row is CounterRowSpec -> Unit // handled above, as a decimal
+                attrVal is Number -> {
+                    if (row is DataRowSpec) prefs[rowStringKey(row.id)] = CounterMath.format(attrVal.toDouble())
                     else prefs.writeOptimisticAwareInt(row.id, attrVal.toInt())
                     mappedCount++
                 }
-                is String -> {
-                    val intVal = attrVal.toIntOrNull()
-                    if (row is CounterRowSpec && intVal != null) {
-                        prefs.writeOptimisticAwareInt(row.id, intVal)
-                    } else {
-                        prefs.writeOptimisticAwareString(row.id, attrVal)
-                    }
+                attrVal is String -> {
+                    val aliases = (row as? PickerRowSpec)?.stateAliases.orEmpty()
+                    prefs.writeOptimisticAwareString(row.id, attrVal, aliases)
                     mappedCount++
                 }
-                is Boolean -> {
+                attrVal is Boolean -> {
                     prefs.writeOptimisticAwareInt(row.id, if (attrVal) 1 else 0)
                     mappedCount++
                 }
@@ -1072,22 +1130,22 @@ class FactoryGlanceAppWidget(private val widgetKey: String) : GlanceAppWidget() 
                         )
                     }
                     is CounterRowSpec -> {
-                        val currentVal = prefs.readRowInt(row.id) ?: (row.min + (row.max - row.min) / 2)
+                        val display = counterDisplay(appCtx, prefs, row)
                         counterRow(
-                            value = currentVal,
-                            min = row.min,
-                            max = row.max,
-                            onDec = actionRunFactory(widgetKey, row.id, intDelta = -row.step),
-                            onInc = actionRunFactory(widgetKey, row.id, intDelta = row.step)
+                            valueText = display.text,
+                            canDec = display.canDec,
+                            canInc = display.canInc,
+                            onDec = actionRunFactory(widgetKey, row.id, intDelta = -1),
+                            onInc = actionRunFactory(widgetKey, row.id, intDelta = 1)
                         )
                     }
                     is DataRowSpec -> {
-                        val value = prefs.readRowString(row.id).ifBlank { "23.5" }
-                        dataRow(value = value, unit = row.unit ?: "")
+                        val value = prefs.readRowString(row.id).ifBlank { "--" }
+                        dataRow(value = value, unit = com.feldman.ha.api.HaUnits.resolve(appCtx, row.unit).orEmpty())
                     }
                     is ButtonsRowSpec -> {
                         buttonsRow(
-                            buttons = row.buttons.map { btn ->
+                            buttons = row.buttons.filter { evaluateSupported(it.supportedIf, prefs) }.map { btn ->
                                 WidgetButton(
                                     label = btn.label,
                                     icon = btn.icon,
@@ -1488,33 +1546,29 @@ class FactoryGlanceAppWidget(private val widgetKey: String) : GlanceAppWidget() 
                         }
 
                         is CounterRowSpec -> {
-                            val currentVal = prefs.readRowInt(row.id) ?: 0
-                            val dynamicMin = prefs.safeInt(rowMinKey(row.id)) ?: row.min
-                            val dynamicMax = prefs.safeInt(rowMaxKey(row.id)) ?: row.max
-                            
-                            Log.d(WIDGET_LOG_TAG, "provide[$widgetKey]: rendering counter row=${row.id} value=$currentVal min=$dynamicMin max=$dynamicMax")
-                             counterRow(
-                                 value = currentVal,
-                                 min = dynamicMin,
-                                 max = dynamicMax,
-                                 decIcon = row.decIcon,
-                                 incIcon = row.incIcon,
-                                 onDec = actionRunFactory(widgetKey, row.id, intDelta = -row.step),
-                                 onInc = actionRunFactory(widgetKey, row.id, intDelta = row.step)
-                             )
+                            val display = counterDisplay(appCtx, prefs, row)
+                            counterRow(
+                                valueText = display.text,
+                                canDec = display.canDec,
+                                canInc = display.canInc,
+                                decIcon = row.decIcon,
+                                incIcon = row.incIcon,
+                                onDec = actionRunFactory(widgetKey, row.id, intDelta = -1),
+                                onInc = actionRunFactory(widgetKey, row.id, intDelta = 1)
+                            )
                         }
 
                         is DataRowSpec -> {
                             val value = prefs.readRowString(row.id)
-                             dataRow(
-                                 value = value,
-                                 unit = row.unit ?: ""
-                             )
+                            dataRow(
+                                value = value,
+                                unit = com.feldman.ha.api.HaUnits.resolve(appCtx, row.unit).orEmpty()
+                            )
                         }
 
                         is ButtonsRowSpec -> {
                             buttonsRow(
-                                buttons = row.buttons.map { btn ->
+                                buttons = row.buttons.filter { evaluateSupported(it.supportedIf, prefs) }.map { btn ->
                                     WidgetButton(
                                         label = btn.label,
                                         icon = btn.icon,
@@ -1905,19 +1959,26 @@ fun customFeatureService(feature: CustomFeatureRowSpec): Pair<String, String> = 
 
 class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        widgetActionMutex.withLock {
-        val widgetKey = parameters[K_WIDGET_KEY] ?: return
-        val rowId = parameters[K_ROW_ID] ?: return
+        // Only reading and writing the widget's state is serialized. Sending happens outside the
+        // lock, so a burst of +/- taps coalesces into one call with the final value instead of
+        // queueing a network round trip per tap.
+        val request = widgetActionMutex.withLock { prepare(context, glanceId, parameters) } ?: return
+        WidgetActions.dispatch(context.applicationContext, glanceId, request)
+    }
+
+    private suspend fun prepare(context: Context, glanceId: GlanceId, parameters: ActionParameters): WidgetActionRequest? {
+        val widgetKey = parameters[K_WIDGET_KEY] ?: return null
+        val rowId = parameters[K_ROW_ID] ?: return null
         var i = parameters[K_INT]
         val intDelta = parameters[K_INT_DELTA]
         val s = parameters[K_STRING]
         val ak = parameters[K_ACTION_KEY]
 
         WidgetRegistry.init(context)
-        val spec = WidgetRegistry.spec(widgetKey) ?: return
+        val spec = WidgetRegistry.spec(widgetKey) ?: return null
         val appCtx = context.applicationContext
         var prefs = getAppWidgetState(appCtx, CachedPreferencesGlanceStateDefinition, glanceId)
-        val entityId = prefs[FACT_ENTITY_ID] ?: return
+        val entityId = prefs[FACT_ENTITY_ID] ?: return null
         val appWidgetId = runCatching { GlanceAppWidgetManager(appCtx).getAppWidgetId(glanceId) }.getOrNull()
         Log.d(WIDGET_LOG_TAG, "action[$widgetKey]: row=$rowId i=$i di=$intDelta s=$s action=$ak entity=$entityId")
 
@@ -1925,7 +1986,7 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
         if (ak != null && ak.startsWith("custom:")) {
             val featureId = ak.removePrefix("custom:")
             val feature = parseCustomFeatures(prefs.safeString(FACT_CUSTOM_FEATURES)).find { it.id == featureId }
-            if (feature == null || feature.type == "value") return
+            if (feature == null || feature.type == "value") return null
             val (cDomain, cService) = customFeatureService(feature)
             val cBody = buildCustomFeatureBody(feature, entityId)
 
@@ -1939,7 +2000,7 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
                     cBody.forEach { (k, v) -> putExtra("param_$k", v.toString()) }
                 }
                 appCtx.startActivity(intent)
-                return
+                return null
             }
 
             updateAppWidgetState(appCtx, CachedPreferencesGlanceStateDefinition, glanceId) { p ->
@@ -1949,10 +2010,8 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
                 }
             }
             FactoryGlanceAppWidget(widgetKey).update(appCtx, glanceId)
-            WidgetActionRetryWorker.enqueue(appCtx, widgetKey, appWidgetId, rowId, cDomain, cService, cBody)
-            WidgetRefreshScheduler.requestImmediate(appCtx, widgetKey, refreshFromApi = false)
-            Log.d(WIDGET_LOG_TAG, "action[$widgetKey]: custom queued $cDomain.$cService body=$cBody")
-            return
+            Log.d(WIDGET_LOG_TAG, "action[$widgetKey]: custom $cDomain.$cService body=$cBody")
+            return WidgetActionRequest(widgetKey, appWidgetId, rowId, cDomain, cService, cBody)
         }
 
         // 2) Resolve service call
@@ -1960,17 +2019,50 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
         var rollbackInt: Int? = null
         var rollbackString: String? = null
 
+        var counterValue: String? = null
         if (row is CounterRowSpec && intDelta != null) {
             prefs = getAppWidgetState(appCtx, CachedPreferencesGlanceStateDefinition, glanceId)
-            val dynamicMin = prefs.safeInt(rowMinKey(row.id)) ?: row.min
-            val dynamicMax = prefs.safeInt(rowMaxKey(row.id)) ?: row.max
-            val currentValue = prefs.readRowInt(row.id) ?: i ?: row.min
-            rollbackInt = if (prefs[FACT_OPTIMISTIC_ROW] == row.id) {
-                prefs.safeInt(FACT_OPTIMISTIC_ROLLBACK_INT) ?: currentValue
-            } else {
-                currentValue
+            val counterPrefs = prefs
+            val attr: (String) -> Double? = { counterPrefs.attrDouble(it) }
+            val step = CounterMath.step(appCtx, row.id, row.step, attr)
+            val min = CounterMath.min(row.id, row.min, attr)
+            val max = CounterMath.max(row.id, row.max, attr)
+            val direction = if (intDelta < 0) -1 else 1
+            val reading = CounterMath.read(row.id, attr)
+            val shown = prefs.safeString(counterValueKey(row.id))?.toDoubleOrNull()
+
+            // Heat/cool keeps a range rather than one target: nudge both ends together, which
+            // is what "+" and "-" mean on Home Assistant's own thermostat card in that mode.
+            if (shown == null && reading.isRange) {
+                val low = CounterMath.next(reading.low!!, direction, step, min, max)
+                val high = CounterMath.next(reading.high!!, direction, step, min, max)
+                updateAppWidgetState(appCtx, CachedPreferencesGlanceStateDefinition, glanceId) { p ->
+                    p.toMutablePreferences().apply {
+                        this[FACT_LAST_INTERACTION] = System.currentTimeMillis()
+                        this[stringPreferencesKey("attr_target_temp_low")] = CounterMath.format(low)
+                        this[stringPreferencesKey("attr_target_temp_high")] = CounterMath.format(high)
+                        remove(FACT_ERROR)
+                    }
+                }
+                FactoryGlanceAppWidget(widgetKey).update(appCtx, glanceId)
+                return WidgetActionRequest(
+                    widgetKey, appWidgetId, rowId, entityId.substringBefore('.'), "set_temperature",
+                    mapOf(
+                        "entity_id" to entityId,
+                        "target_temp_low" to CounterMath.serviceNumber(low),
+                        "target_temp_high" to CounterMath.serviceNumber(high)
+                    )
+                )
             }
-            i = (currentValue + intDelta).coerceIn(dynamicMin, dynamicMax)
+
+            val from = shown ?: reading.value ?: CounterMath.startingPoint(attr, min, max)
+            val nextValue = CounterMath.next(from, direction, step, min, max)
+            counterValue = CounterMath.format(nextValue)
+            rollbackString = if (prefs[FACT_OPTIMISTIC_ROW] == row.id) {
+                prefs.safeString(FACT_OPTIMISTIC_ROLLBACK_STRING)
+            } else {
+                prefs.safeString(counterValueKey(row.id))
+            }
         }
         
         var effectiveAk = ak
@@ -1982,7 +2074,7 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
                 val toggleVal = prefs[androidx.datastore.preferences.core.booleanPreferencesKey("fact_toggle_${override.first}")] 
                     ?: spec.toggles.find { it.id == override.first }?.defaultValue 
                     ?: false
-                if (toggleVal) {
+                if (toggleVal && optionOverrideSupported(override.second, prefs)) {
                     effectiveAk = override.second
                 }
             }
@@ -1999,9 +2091,9 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
             row is PickerRowSpec -> spec.actions.calls["pick:$rowId"] ?: spec.actions.calls["pick"]
             row is CounterRowSpec -> spec.actions.calls["setCounter:$rowId"] ?: spec.actions.calls["setCounter"]
             else -> null
-        } ?: return
+        } ?: return null
 
-        val value = (i ?: s ?: "").toString()
+        val value = (counterValue ?: i ?: s ?: "").toString()
         if (i != null && rollbackInt == null) {
             rollbackInt = if (prefs[FACT_OPTIMISTIC_ROW] == rowId) {
                 prefs.safeInt(FACT_OPTIMISTIC_ROLLBACK_INT)
@@ -2009,7 +2101,7 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
                 prefs.readRowInt(rowId)
             }
         }
-        if (s != null) {
+        if (s != null && counterValue == null) {
             rollbackString = if (prefs[FACT_OPTIMISTIC_ROW] == rowId) {
                 prefs.safeString(FACT_OPTIMISTIC_ROLLBACK_STRING)
             } else {
@@ -2022,7 +2114,7 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
         serviceCall.params.forEach { (k, v) ->
             body[k] = when (v) {
                 "{entity}" -> entityId
-                "{value}"  -> value.toIntOrNull() ?: value
+                "{value}"  -> value.toIntOrNull() ?: counterValue?.toDoubleOrNull()?.let(CounterMath::serviceNumber) ?: value
                 else       -> v
             }
         }
@@ -2050,7 +2142,7 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
                         body.forEach { (k, v) -> putExtra("param_$k", v.toString()) }
                     }
                     appCtx.startActivity(intent)
-                    return
+                    return null
                 }
             }
         }
@@ -2071,7 +2163,7 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
                 // sail through both steps before the row had even redrawn.
                 if (armed == "$rowId:$value" && elapsed < CONFIRM_GUARD_MS) {
                     Log.d(WIDGET_LOG_TAG, "action[$widgetKey]: ignoring tap inside confirm guard")
-                    return
+                    return null
                 }
                 val stillArmed = armed == "$rowId:$value" && elapsed < CONFIRM_TIMEOUT_MS
                 if (!stillArmed) {
@@ -2083,7 +2175,7 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
                     }
                     FactoryGlanceAppWidget(widgetKey).update(appCtx, glanceId)
                     Log.d(WIDGET_LOG_TAG, "action[$widgetKey]: armed confirm for $rowId:$value")
-                    return
+                    return null
                 }
             }
             // Either confirmed or not a confirm option — nothing should stay armed past here.
@@ -2115,15 +2207,24 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
                 }
             }
             appCtx.startActivity(intent)
-            return
+            return null
         }
 
         // 3) Local state first (instant UI) - Only if no auth or after auth
         updateAppWidgetState(appCtx, CachedPreferencesGlanceStateDefinition, glanceId) { p ->
             p.toMutablePreferences().apply {
                 this[FACT_LAST_INTERACTION] = System.currentTimeMillis()
+                this[FACT_OPTIMISTIC_AT] = System.currentTimeMillis()
                 this.remove(FACT_ERROR)
-                if (i != null) {
+                if (counterValue != null) {
+                    this[counterValueKey(rowId)] = counterValue
+                    this[FACT_OPTIMISTIC_ROW] = rowId
+                    this[FACT_OPTIMISTIC_STRING] = counterValue
+                    rollbackString?.let { this[FACT_OPTIMISTIC_ROLLBACK_STRING] = it }
+                        ?: this.remove(FACT_OPTIMISTIC_ROLLBACK_STRING)
+                    this.remove(FACT_OPTIMISTIC_INT)
+                    this.remove(FACT_OPTIMISTIC_ROLLBACK_INT)
+                } else if (i != null) {
                     this[rowKey(rowId)] = i
                     this[FACT_OPTIMISTIC_ROW] = rowId
                     this[FACT_OPTIMISTIC_INT] = i
@@ -2142,23 +2243,57 @@ class FactoryAction : androidx.glance.appwidget.action.ActionCallback {
             }
         }
         FactoryGlanceAppWidget(widgetKey).update(appCtx, glanceId)
-        WidgetRefreshScheduler.requestProviderUpdate(appCtx, widgetKey)
-        WidgetRefreshScheduler.requestImmediate(appCtx, widgetKey, refreshFromApi = false)
-
-        WidgetActionRetryWorker.enqueue(
-            appCtx,
-            widgetKey,
-            appWidgetId,
-            rowId,
-            serviceCall.domain,
-            actualService,
-            body,
+        Log.d(WIDGET_LOG_TAG, "action[$widgetKey]: sending ${serviceCall.domain}.$actualService")
+        return WidgetActionRequest(
+            widgetKey = widgetKey,
+            appWidgetId = appWidgetId,
+            rowId = rowId,
+            domain = serviceCall.domain,
+            service = actualService,
+            body = body,
             rollbackInt = rollbackInt,
             rollbackString = rollbackString
         )
-        Log.d(WIDGET_LOG_TAG, "action[$widgetKey]: queued ${serviceCall.domain}.$actualService")
-        }
     }
+}
+
+/**
+ * Whether an option's alternative action applies to this entity. "Unlock also opens" used to
+ * send `lock.open` to every lock, and locks without an open latch (most smart deadbolts, the
+ * Aqara U200 among them) reject it, so the widget's Unlock silently did nothing.
+ */
+internal fun optionOverrideSupported(actionKey: String, prefs: Preferences): Boolean {
+    if (actionKey != "open") return true
+    val features = prefs.attrDouble("supported_features")?.toInt() ?: return false
+    return features and LOCK_FEATURE_OPEN != 0
+}
+
+const val LOCK_FEATURE_OPEN = 1
+
+internal data class CounterDisplay(val text: String, val canDec: Boolean, val canInc: Boolean)
+
+/**
+ * What a counter row shows. Both buttons stay tappable unless the value is known and already
+ * at its limit: an unknown value (thermostat off) used to disable "-" outright.
+ */
+internal fun counterDisplay(context: Context, prefs: Preferences, row: CounterRowSpec): CounterDisplay {
+    val attr: (String) -> Double? = { prefs.attrDouble(it) }
+    val min = CounterMath.min(row.id, row.min, attr)
+    val max = CounterMath.max(row.id, row.max, attr)
+    val unit = if (CounterMath.isTemperatureRow(row.id)) "°" else "%"
+    val value = prefs.safeString(counterValueKey(row.id))?.toDoubleOrNull()
+    if (value != null) {
+        return CounterDisplay("${CounterMath.format(value)}$unit", value > min, value < max)
+    }
+    val reading = CounterMath.read(row.id, attr)
+    if (reading.isRange) {
+        return CounterDisplay(
+            "${CounterMath.format(reading.low!!)}–${CounterMath.format(reading.high!!)}$unit",
+            canDec = true,
+            canInc = true
+        )
+    }
+    return CounterDisplay("--", canDec = true, canInc = true)
 }
 
 // ---------- Manual Refresh Action ----------

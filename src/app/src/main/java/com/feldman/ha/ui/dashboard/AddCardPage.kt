@@ -22,8 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.feldman.motion.AppTheme
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 
 /**
  * Full-screen "add" page used by the dashboard's Add Card / Add Camera / Add Button flows.
@@ -50,7 +49,7 @@ fun FullScreenAddPage(
                 decorFitsSystemWindows = false
             )
         ) {
-            AppTheme {
+            MotionTheme {
                 AddPageBody(title = title, onClose = onClose, actions = actions, content = content)
             }
         }

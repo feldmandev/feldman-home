@@ -23,9 +23,7 @@ import com.feldman.ha.widgets.generated.LightConfigureActivity
 import com.feldman.ha.widgets.generated.LightWidgetReceiver
 import com.feldman.ha.widgets.generated.LockConfigureActivity
 import com.feldman.ha.widgets.generated.LockWidgetReceiver
-import com.feldman.motion.AppTheme
-import com.feldman.motion.SettingsScaffold
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 import kotlinx.coroutines.launch
 
 private data class WidgetEntry(
@@ -39,15 +37,15 @@ class WidgetSettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            AppTheme {
-                SettingsScaffold(title = "Widget Settings") {
+            MotionTheme {
+                MotionScaffold(title = "Widget Settings") {
                     val entries = loadEntries()
                     val prefs = remember { getSharedPreferences("ha_prefs", Context.MODE_PRIVATE) }
                     var noEnlarge by remember { mutableStateOf(prefs.getBoolean("widget_no_enlarge", false)) }
 
-                    title("Display")
-                    section {
-                        switchItem(
+                    Title("Display")
+                    Section {
+                        SwitchItem(
                             title = "Keep original size",
                             description = "Never enlarge widgets — only shrink to fit. A bigger cell adds space instead of scaling up.",
                             checked = noEnlarge,
@@ -61,10 +59,10 @@ class WidgetSettingsActivity : ComponentActivity() {
                         )
                     }
 
-                    title("Active Widgets")
-                    section {
+                    Title("Active Widgets")
+                    Section {
                         if (entries.isEmpty()) {
-                            item {
+                            Item {
                                 androidx.compose.material3.Text(
                                     "No widgets found on home screen.",
                                     style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
@@ -73,7 +71,7 @@ class WidgetSettingsActivity : ComponentActivity() {
                             }
                         } else {
                             entries.forEach { entry ->
-                                pageItem(
+                                PageItem(
                                     title = entry.label,
                                     description = "Widget #${entry.appWidgetId} · Tap to configure",
                                     icon = rememberSymbolPainter(entry.icon),
@@ -90,9 +88,9 @@ class WidgetSettingsActivity : ComponentActivity() {
                         }
                     }
 
-                    title("Diagnostics")
-                    section {
-                        pageItem(
+                    Title("Diagnostics")
+                    Section {
+                        PageItem(
                             title = "Sync Logs",
                             description = "Background sync and update history",
                             icon = rememberSymbolPainter("history"),

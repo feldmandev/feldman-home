@@ -9,7 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.feldman.ha.ui.cards.ExpressiveCanvasSetting
-import com.feldman.motion.feldmanFont
+import com.feldman.motion.*
 
 /**
  * Title for a top-level page's app bar.
@@ -25,7 +25,7 @@ fun AppPageTitle(text: String, color: Color? = null) {
         Text(
             text = text,
             color = color ?: colorScheme.primary,
-            fontFamily = feldmanFont(width = 120f, weight = 900),
+            fontFamily = MotionFonts.feldman(width = 120f, weight = 900),
             fontSize = 26.sp
         )
     } else {

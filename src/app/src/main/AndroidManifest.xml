@@ -82,15 +82,6 @@
                 android:value="Maintains a persistent WebSocket connection to Home Assistant for real-time widget state updates and control, ensuring low-latency interaction without hitting dataSync time limits." />
         </service>
 
-        <service
-            android:name=".widgets.WidgetActionForegroundService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_TYPE"
-                android:value="Sends user-initiated Home Assistant widget actions immediately after an app widget tap." />
-        </service>
 
         <provider
             android:name=".bridge.HomeCardsProvider"

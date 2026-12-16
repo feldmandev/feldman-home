@@ -32,14 +32,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import com.feldman.motion.MotionLevel
-import com.feldman.motion.ThemeRepository
-import com.feldman.motion.appbars.FloatingBottomAppBar
-import com.feldman.motion.appbars.MotionBottomBarHost
-import com.feldman.motion.appbars.FloatingToolbarDefaults
-import com.feldman.motion.appbars.VerticalFloatingToolbar
-import com.feldman.motion.navigation.DestBackStack
-import com.feldman.motion.navigation.rememberMotionNavigationState
+import com.feldman.motion.*
 import com.feldman.ha.ui.pages.SetupPage
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
@@ -79,7 +72,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.res.painterResource
-import com.feldman.motion.rememberSymbolPainter
 import com.feldman.ha.ui.cards.ExpressiveCanvasSetting
 import com.feldman.ha.ui.cards.FactoryEntityStateSheet
 import com.feldman.ha.ui.pages.SHEET_BACKGROUND_BLUR
@@ -143,16 +135,12 @@ class MainActivity : ComponentActivity() {
 
         if (!showSetupDialog) {
             try {
+                // The dashboard's first load doubles as the login check (see onLoginRejected);
+                // a separate /api/states call here downloaded every entity twice on launch.
                 api = getStoredApi(this) ?: provideHAApi(token, baseUrl)
+                val unitsApi = api
                 CoroutineScope(Dispatchers.IO).launch {
-                    runCatching { api.getStates() }.onFailure { e ->
-                        if (e is HttpException && (e.code() == 401 || e.code() == 404)) {
-                            withContext(Dispatchers.Main) {
-                                Toast.makeText(this@MainActivity, "Login failed: ${e.message()}", Toast.LENGTH_LONG).show()
-                                showSetupDialog = true
-                            }
-                        }
-                    }
+                    com.feldman.ha.api.HaUnits.refresh(this@MainActivity, unitsApi)
                 }
             } catch (e: Exception) {
                 Toast.makeText(this, "Network error: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
@@ -164,8 +152,8 @@ class MainActivity : ComponentActivity() {
             // App-wide theme from the motion button library (dynamic color + googleSans
             // typography with proper Material sizes). This also fixes the tiny settings top-bar
             // title, which was caused by the old home AppTypography defining titleLarge with no
-            // fontSize and motion's AppTheme inheriting it.
-            com.feldman.motion.AppTheme {
+            // fontSize and motion's MotionTheme inheriting it.
+            com.feldman.motion.MotionTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -179,6 +167,15 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(
                         cardBg, cardButtonBg, cs.onSurface, cs.onSurfaceVariant, cs.primary
                     ) {
+                        val unchanged = prefs.getBoolean("widget_scheme_present", false) &&
+                            prefs.getInt("widget_scheme_background", 0) == cardBg.toArgb() &&
+                            prefs.getInt("widget_scheme_on_background", 0) == cs.onSurface.toArgb() &&
+                            prefs.getInt("widget_scheme_on_background_variant", 0) == cs.onSurfaceVariant.toArgb() &&
+                            prefs.getInt("widget_scheme_button", 0) == cardButtonBg.toArgb() &&
+                            prefs.getInt("widget_scheme_header_icon", 0) == cs.primary.toArgb()
+                        // Re-rendering every widget on every launch competed with the app's own
+                        // first frames; only do it when the colors actually changed.
+                        if (unchanged) return@LaunchedEffect
                         prefs.edit {
                             putInt("widget_scheme_background", cardBg.toArgb())
                             putInt("widget_scheme_on_background", cs.onSurface.toArgb())
@@ -193,7 +190,7 @@ class MainActivity : ComponentActivity() {
                         com.feldman.ha.widgets.WidgetRefreshScheduler.updateAllProviders(this@MainActivity)
                     }
 
-                    val backStack = remember { DestBackStack(AppDest.Dashboard()) }
+                    val backStack = remember { MotionDestBackStack(AppDest.Dashboard()) }
                     LaunchedEffect(widgetSheetRequestId) {
                         if (widgetSheetEntityId != null) {
                             backStack.navigateTop(AppDest.Dashboard())
@@ -225,9 +222,9 @@ class MainActivity : ComponentActivity() {
                         return@Surface
                     }
 
-                    val jsonAdapter = Moshi.Builder().build()
+                    val jsonAdapter = SharedMoshi
                         .adapter<Map<String, Set<String>>>(Types.newParameterizedType(Map::class.java, String::class.java, Set::class.java))
-                    val cfgAdapter = Moshi.Builder().build()
+                    val cfgAdapter = SharedMoshi
                         .adapter<Map<String, Set<String>>>(
                             Types.newParameterizedType(
                                 Map::class.java,
@@ -236,7 +233,7 @@ class MainActivity : ComponentActivity() {
                             )
                         )
 
-                    val nameAdapter = Moshi.Builder().build()
+                    val nameAdapter = SharedMoshi
                         .adapter<Map<String, String>>(
                             Types.newParameterizedType(
                                 Map::class.java,
@@ -250,7 +247,7 @@ class MainActivity : ComponentActivity() {
                             val type = Types.newParameterizedType(Map::class.java, String::class.java, Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java))
                             cards_prefs.getString("card_cfg_v2", null)
                                 ?.let {
-                                    Moshi.Builder().build().adapter<Map<String, Map<String, Any>>>(type).fromJson(it)
+                                    SharedMoshi.adapter<Map<String, Map<String, Any>>>(type).fromJson(it)
                                 }
                                 ?.forEach { (id, map) -> put(id, map) }
 
@@ -266,7 +263,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 cards_prefs.edit {
-                                    putString("card_cfg_v2", Moshi.Builder().build().adapter<Map<String, Map<String, Any>>>(type).toJson(this@apply))
+                                    putString("card_cfg_v2", SharedMoshi.adapter<Map<String, Map<String, Any>>>(type).toJson(this@apply))
                                     putBoolean("span_migrated_4col", true)
                                 }
                             }
@@ -274,7 +271,7 @@ class MainActivity : ComponentActivity() {
                     }
                     fun saveConfigs() {
                         val type = Types.newParameterizedType(Map::class.java, String::class.java, Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java))
-                        cards_prefs.edit { putString("card_cfg_v2", Moshi.Builder().build().adapter<Map<String, Map<String, Any>>>(type).toJson(configs)) }
+                        cards_prefs.edit { putString("card_cfg_v2", SharedMoshi.adapter<Map<String, Map<String, Any>>>(type).toJson(configs)) }
                     }
                     val savedIds = cards_prefs.getString("selected_entities", "")?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
                     val savedIdsLand = cards_prefs.getString("selected_entities_land", null)?.split(",")?.filter { it.isNotBlank() } ?: savedIds
@@ -321,6 +318,7 @@ class MainActivity : ComponentActivity() {
                     suspend fun refreshDashboardSnapshot(entityOrder: List<String>) {
                         val states = withContext(Dispatchers.IO) { api.getStates() }
                             .map(::mergeOptimisticEntity)
+                        DashboardSnapshotCache.save(context, states, entityOrder + configs.keys)
                         val portraitIds = entityOrder.ifEmpty { selected.map { it.entity_id } }
                         val landscapeIds = if (selectedLandscape.isEmpty()) portraitIds
                             else selectedLandscape.map { it.entity_id }
@@ -430,6 +428,17 @@ class MainActivity : ComponentActivity() {
 
 
                     LaunchedEffect(Unit) {
+                        // Show the last known dashboard at once; the live load below replaces it
+                        // a moment later. Waiting for a full /api/states download before drawing
+                        // anything is what made the app feel slow to open.
+                        val cached = DashboardSnapshotCache.load(context)
+                        if (cached.isNotEmpty() && all.isEmpty()) {
+                            val byId = cached.associateBy { it.entity_id }
+                            all = cached
+                            if (selected.isEmpty()) selected.addAll(savedIds.mapNotNull { byId[it] })
+                            if (selectedLandscape.isEmpty()) selectedLandscape.addAll(savedIdsLand.mapNotNull { byId[it] })
+                            if (selected.isNotEmpty() || selectedLandscape.isNotEmpty()) loading = false
+                        }
                         // Seed landscape list from prefs before first network hit.
                         if (selectedLandscape.isEmpty() && savedIdsLand.isNotEmpty()) {
                             selectedLandscape.addAll(savedIdsLand.map { id ->
@@ -446,6 +455,12 @@ class MainActivity : ComponentActivity() {
                                 refreshDashboardSnapshot(savedIds)
                                 break
                             } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                if (e is HttpException && (e.code() == 401 || e.code() == 404)) {
+                                    Toast.makeText(this@MainActivity, "Login failed: ${e.message()}", Toast.LENGTH_LONG).show()
+                                    showSetupDialog = true
+                                    break
+                                }
                                 // First failure: silently retry once, immediately. A single instant
                                 // retry recovers most cold-start hiccups (DNS not ready yet, token
                                 // refresh in flight) before we show anything or start backing off.
@@ -484,9 +499,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    LaunchedEffect(baseUrl, token, loading, lifecycleOwner) {
+                    LaunchedEffect(baseUrl, token, lifecycleOwner) {
                         val hasAuth = token.isNotBlank() || HomeAssistantAuth.hasCredentials(context)
-                        if (!hasAuth || baseUrl.isBlank() || loading) {
+                        if (!hasAuth || baseUrl.isBlank()) {
                             wsRef.value?.disconnect()
                             wsRef.value = null
                             return@LaunchedEffect
@@ -503,6 +518,7 @@ class MainActivity : ComponentActivity() {
                                 while (isActive) {
                                     var activeWs: HomeAssistantWebSocket? = null
                                     var collectJob: Job? = null
+                                    val networkAtConnect = com.feldman.ha.api.HaNetwork.generation.value
                                     try {
                                         wsRef.value?.disconnect()
                                         val wsToken = withContext(Dispatchers.IO) {
@@ -543,20 +559,29 @@ class MainActivity : ComponentActivity() {
                                         }
                                         // Wait for connection (up to 8 seconds) or failure
                                         var connectCheckTime = 0
-                                        while (isActive && !ws.isConnected && connectCheckTime < 8_000 && wsRef.value === ws) {
-                                            delay(500)
-                                            connectCheckTime += 500
+                                        while (isActive && !ws.isConnected && connectCheckTime < 8_000 && wsRef.value === ws &&
+                                            com.feldman.ha.api.HaNetwork.generation.value == networkAtConnect
+                                        ) {
+                                            delay(250)
+                                            connectCheckTime += 250
                                         }
                                         if (ws.isConnected) {
                                             backoffMs = 2_000L  // reset on successful connect
-                                            // Poll often so a cloud-relay drop (Nabu Casa closes the
-                                            // socket, or DNS blips) is noticed within ~3s, not ~10s.
-                                            while (isActive && ws.isConnected) delay(3_000)
+                                            // Leave as soon as the socket drops or the phone moves to
+                                            // another network (mobile data <-> Wi-Fi), so the new
+                                            // socket opens on the new network straight away.
+                                            while (isActive && ws.isConnected &&
+                                                com.feldman.ha.api.HaNetwork.generation.value == networkAtConnect
+                                            ) delay(500)
                                         }
                                     } finally {
                                         collectJob?.cancel()
                                         activeWs?.disconnect()
                                         if (wsRef.value === activeWs) wsRef.value = null
+                                    }
+                                    if (isActive && com.feldman.ha.api.HaNetwork.generation.value != networkAtConnect) {
+                                        backoffMs = 2_000L
+                                        continue
                                     }
                                     if (isActive) {
                                         delay(backoffMs)
@@ -639,7 +664,7 @@ class MainActivity : ComponentActivity() {
                     val bottomBarDestinations = remember(destinations) {
                         destinations.filter { it.filledIcon != 0 }
                     }
-                    val motionLevel by remember(context) { ThemeRepository(context).motionLevel }
+                    val motionLevel by remember(context) { MotionThemeRepository(context).motionLevel }
                         .collectAsState(initial = MotionLevel.MEDIUM)
                     val navigationState = rememberMotionNavigationState(
                         backStack = backStack.backStack,
@@ -868,21 +893,16 @@ class MainActivity : ComponentActivity() {
                                             enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
                                             exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom)
                                         ) {
-                                            VerticalFloatingToolbar(
-                                                expanded = true,
-                                                colors = if (activeCardKey == null) {
-                                                    FloatingToolbarDefaults.standardFloatingToolbarColors(
-                                                        toolbarContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                                        toolbarContentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                                                    )
-                                                } else {
-                                                    FloatingToolbarDefaults.vibrantFloatingToolbarColors(
-                                                        toolbarContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                                        toolbarContentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                                                    )
-                                                }
+                                            // Rail edit tools: a tonal pill column above the edit FAB.
+                                            Surface(
+                                                shape = RoundedCornerShape(percent = 50),
+                                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                shadowElevation = 6.dp,
+                                                tonalElevation = 0.dp
                                             ) {
                                                 Column(
+                                                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
                                                     horizontalAlignment = Alignment.CenterHorizontally,
                                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                                 ) {
@@ -933,22 +953,19 @@ class MainActivity : ComponentActivity() {
                             MotionBottomBarHost(
                                 navigationState = navigationState,
                                 visible = showBottomBar,
-                                motionLevel = motionLevel,
                                 bottomBarHeight = bottomBarHeight,
                                 fullyDarkened = true,
                                 darkeningHeight = 240.dp,
                                 modifier = Modifier.align(Alignment.BottomCenter)
                             ) {
-                                FloatingBottomAppBar(
+                                MotionNavigationBar(
                                     modifier = Modifier.fillMaxWidth(),
                                     visible = true,
                                     currentDest = currentScreen,
                                     destinations = bottomBarDestinations,
-                                    showContrast = false,
-                                    fullyDarkened = true,
+                                    contrast = MotionNavigationBarDefaults.contrast(enabled = false, fullyDarkened = true),
                                     onNavigate = { dest -> backStack.navigateTop(dest) },
                                     onHeightChanged = { bottomBarHeight = it },
-                                    darkeningHeight = 240.dp,
                                     // Editing only means anything on the dashboard, so the slot
                                     // stays empty elsewhere and the toolbar collapses back to
                                     // just its destinations.
@@ -996,12 +1013,12 @@ class MainActivity : ComponentActivity() {
                                         null
                                     },
                                     toolbarColors = if (activeCardKey == null) {
-                                        FloatingToolbarDefaults.standardFloatingToolbarColors(
+                                        MotionFloatingToolbarDefaults.standardFloatingToolbarColors(
                                             toolbarContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
                                             toolbarContentColor = MaterialTheme.colorScheme.onTertiaryContainer
                                         )
                                     } else {
-                                        FloatingToolbarDefaults.vibrantFloatingToolbarColors(
+                                        MotionFloatingToolbarDefaults.vibrantFloatingToolbarColors(
                                             toolbarContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
                                             toolbarContentColor = MaterialTheme.colorScheme.onTertiaryContainer
                                         )

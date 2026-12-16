@@ -13,7 +13,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.painter.Painter
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 
 @Composable
 fun rememberRotatingSymbolPainter(name: String, isRotating: Boolean): Painter {

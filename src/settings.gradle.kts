@@ -17,6 +17,10 @@ plugins {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        // Motion (MotionUI) builds are published locally before they reach Maven Central.
+        mavenLocal {
+            content { includeGroup("io.github.feldmandev") }
+        }
         google()
         mavenCentral()
         maven { url = java.net.URI("https://jitpack.io") }

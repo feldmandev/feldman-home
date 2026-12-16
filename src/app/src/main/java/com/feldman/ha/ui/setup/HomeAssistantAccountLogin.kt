@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.feldman.ha.api.HomeAssistantAuth
 import com.feldman.ha.api.HomeAssistantOAuthSession
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 import kotlinx.coroutines.launch
 import java.util.UUID
 

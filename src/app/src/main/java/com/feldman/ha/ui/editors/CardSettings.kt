@@ -41,7 +41,10 @@ import com.feldman.ha.ui.navigation.LocalAppState
 import com.feldman.ha.ui.pages.SettingsTextField
 import com.feldman.ha.ui.pages.SettingsTopBar
 import com.feldman.ha.ui.pages.CustomFeatureDetailPage
-import com.feldman.motion.navigation.Navigator
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.delay
 import com.feldman.motion.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -103,6 +106,13 @@ private val CAMERA_INTERVAL_OPTIONS = listOf(
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Card editor entry point. Home Assistant pushes state changes many times a second, and each push
+ * hands in a new entity list; passed straight through, that recomposed the whole editor (and
+ * rebuilt its preview) on every push, which is what made typing and scrolling in it feel slow.
+ * The editor only needs those values for its preview and visibility rules, so it sees them at
+ * most a few times a second.
+ */
 @Composable
 fun FactoryCardSettings(
     entity: HAEntity,
@@ -115,7 +125,56 @@ fun FactoryCardSettings(
     onUpdated: () -> Unit,
     onDismiss: () -> Unit,
     allEntities: List<HAEntity> = emptyList(),
-    onNavigate: Navigator,
+    onNavigate: MotionNavigator,
+    useDialog: Boolean = true
+) {
+    val calmEntity = rememberThrottled(entity, periodMs = 400L)
+    val calmEntities = rememberThrottled(allEntities, periodMs = 1_500L)
+    FactoryCardSettingsContent(
+        entity = calmEntity,
+        spec = spec,
+        api = api,
+        names = names,
+        configs = configs,
+        saveNames = saveNames,
+        saveConfigs = saveConfigs,
+        onUpdated = onUpdated,
+        onDismiss = onDismiss,
+        allEntities = calmEntities,
+        onNavigate = onNavigate,
+        useDialog = useDialog
+    )
+}
+
+/** [value], updated at most once per [periodMs]; the latest value always lands. */
+@Composable
+private fun <T> rememberThrottled(value: T, periodMs: Long): T {
+    val latest = rememberUpdatedState(value)
+    var shown by remember { mutableStateOf(value) }
+    LaunchedEffect(periodMs) {
+        snapshotFlow { latest.value }
+            .conflate()
+            .collect {
+                shown = it
+                delay(periodMs)
+            }
+    }
+    return shown
+}
+
+@Composable
+private fun FactoryCardSettingsContent(
+    entity: HAEntity,
+    spec: WidgetSpec,
+    api: HomeAssistantApi,
+    names: MutableMap<String, String>,
+    configs: MutableMap<String, Map<String, Any>>,
+    saveNames: () -> Unit,
+    saveConfigs: () -> Unit,
+    onUpdated: () -> Unit,
+    onDismiss: () -> Unit,
+    allEntities: List<HAEntity> = emptyList(),
+    onNavigate: MotionNavigator,
     // Dialogs live in their own window and ignore any visual transform on the host
     // composition (e.g. the Clock standby's rotated screensaver); such hosts render inline.
     useDialog: Boolean = true
@@ -142,7 +201,7 @@ fun FactoryCardSettings(
         ((landscapeWidthDp / colWidthDp) + 0.5f).toInt().coerceIn(4, 16)
     }
     val haptic = LocalHapticFeedback.current
-    val themeRepository = remember(context) { ThemeRepository(context) }
+    val themeRepository = remember(context) { MotionThemeRepository(context) }
     val motionLevel by themeRepository.motionLevel.collectAsState(initial = MotionLevel.MEDIUM)
     val motionSpecs = MotionSpecs.withLevel(motionLevel)
 
@@ -635,14 +694,14 @@ fun FactoryCardSettings(
         }
     }
     FactoryCardSettingsContainer(useDialog = useDialog, onDismissRequest = settingsDismissRequest) {
-        // A Dialog window starts without any theme, so re-apply AppTheme there; inline
+        // A Dialog window starts without any theme, so re-apply MotionTheme there; inline
         // hosts already provide a theme (e.g. standby's forced black scheme) — keep it.
         OptionalAppTheme(useAppTheme = useDialog) {
             Surface(modifier = Modifier.fillMaxSize()) {
                 val scrollState = rememberScrollState()
                 val scope = rememberCoroutineScope()
                 Box(Modifier.fillMaxSize()) {
-                    SettingsScaffold(
+                    MotionScaffold(
                         scrollState = scrollState,
                         // The same bar every settings page uses, rather than a local copy that
                         // drifted: bold title, matching back button, matching container.
@@ -659,76 +718,20 @@ fun FactoryCardSettings(
 
 
                         // ── Page Picker ───────────────────────────────────────────
-                        item {
-                            val pages = listOf("Config", "Layout")
-                            val scheme = MaterialTheme.colorScheme
-                            val pickerSpringSpec = remember {
-                                spring<Float>(
-                                    dampingRatio = 0.45f,
-                                    stiffness = 200f
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                pages.forEachIndexed { index, page ->
-                                    val isSelected = selectedPage == page
-                                    val isLeftEdge = (index == 0)
-                                    val isRightEdge = (index == pages.size - 1)
-
-                                    val animatedRadius by animateFloatAsState(
-                                        targetValue = if (isSelected) 26f else 13f,
-                                        animationSpec = pickerSpringSpec,
-                                        label = "PagePickerCorner"
-                                    )
-
-                                    val tl: androidx.compose.ui.unit.Dp
-                                    val tr: androidx.compose.ui.unit.Dp
-                                    val bl: androidx.compose.ui.unit.Dp
-                                    val br: androidx.compose.ui.unit.Dp
-                                    if (!isSelected) {
-                                        val r = animatedRadius.dp
-                                        tl = r; tr = r; bl = r; br = r
-                                    } else if (isLeftEdge) {
-                                        tl = 26.dp; tr = animatedRadius.dp; bl = 26.dp; br = 26.dp
-                                    } else if (isRightEdge) {
-                                        tl = animatedRadius.dp; tr = 26.dp; bl = 26.dp; br = 26.dp
-                                    } else {
-                                        val r = animatedRadius.dp
-                                        tl = r; tr = r; bl = r; br = r
-                                    }
-
-                                    val bgColor = if (isSelected) scheme.primary else scheme.surfaceVariant
-                                    val contentColor = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant
-
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(52.dp)
-                                            .clip(RoundedCornerShape(tl, tr, br, bl))
-                                            .background(bgColor)
-                                            .clickable { selectedPage = page },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = page,
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                color = contentColor,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 17.sp
-                                            )
-                                        )
-                                    }
-                                }
-                            }
+                        Section {
+                            SegmentedPickerItem(
+                                options = listOf("Card", "Layout"),
+                                icons = listOf(
+                                    rememberSymbolPainter("tune"),
+                                    rememberSymbolPainter("grid_view")
+                                ),
+                                selectedIndex = if (selectedPage == "Layout") 1 else 0,
+                                onSelected = { selectedPage = if (it == 1) "Layout" else "Config" }
+                            )
                         }
 
                         if (selectedPage == "Config") {
-                            item {
+                            Item {
                                 val configPreviewSpanX = if (isCurrentlyLandscape) effectiveSpanXLand else effectiveSpanX
                                 val configPreviewSpanY = if (isCurrentlyLandscape) effectiveSpanYLand else effectiveSpanY
                                 val configPreviewDisplaySpanY = cardLayoutDisplaySpanY(configPreviewSpanY, minSpanY)
@@ -773,7 +776,9 @@ fun FactoryCardSettings(
                                         Box(
                                             modifier = Modifier
                                                 .weight(configPreviewSpanX.toFloat())
-                                                .height(previewHeight)
+                                                // At least the grid height; taller when the card's
+                                                // rows need it, as the dashboard grows it too.
+                                                .heightIn(min = previewHeight)
                                                 .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
                                         ) {
                                             FactoryCard(
@@ -797,8 +802,8 @@ fun FactoryCardSettings(
 
                             if (isButton) {
                                 // ── Label ─────────────────────────────────────────────
-                                section {
-                                    item {
+                                Section {
+                                    Item {
                                         // The label opens its own editor page: plain text, or
                                         // composed from text + if/else blocks. Shows the
                                         // currently resolved value.
@@ -837,7 +842,7 @@ fun FactoryCardSettings(
                                             Icon(rememberSymbolPainter("chevron_right"), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
-                                    item {
+                                    Item {
                                         OutlinedTextField(
                                             value = btnIcon,
                                             onValueChange = { btnIcon = it },
@@ -855,8 +860,8 @@ fun FactoryCardSettings(
                                 }
 
                                 // ── Action ────────────────────────────────────────────
-                                title("Action")
-                                item {
+                                Title("Action")
+                                Item {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -884,8 +889,8 @@ fun FactoryCardSettings(
                                     }
                                 }
                                 if (btnMode == "entity") {
-                                    section {
-                                        item {
+                                    Section {
+                                        Item {
                                             val ent = allEntities.find { it.entity_id == btnTarget }
                                             val eName = ent?.attributes?.get("friendly_name")?.toString() ?: btnTarget
                                             Row(
@@ -917,8 +922,8 @@ fun FactoryCardSettings(
                                         }
                                     }
                                 } else {
-                                    section {
-                                        item {
+                                    Section {
+                                        Item {
                                             OutlinedTextField(
                                                 value = btnService, onValueChange = { btnService = it },
                                                 label = { Text("Service") },
@@ -927,7 +932,7 @@ fun FactoryCardSettings(
                                                 shape = RoundedCornerShape(20.dp)
                                             )
                                         }
-                                        item {
+                                        Item {
                                             OutlinedTextField(
                                                 value = btnTarget, onValueChange = { btnTarget = it },
                                                 label = { Text("Target entity (optional)") },
@@ -936,7 +941,7 @@ fun FactoryCardSettings(
                                                 shape = RoundedCornerShape(20.dp)
                                             )
                                         }
-                                        item {
+                                        Item {
                                             OutlinedTextField(
                                                 value = btnServiceData, onValueChange = { btnServiceData = it },
                                                 label = { Text("Service data (optional JSON)") },
@@ -949,9 +954,9 @@ fun FactoryCardSettings(
                                 }
 
                                 // ── Appearance ────────────────────────────────────────
-                                title("Appearance")
-                                section {
-                                    item(padding = 16.dp) {
+                                Title("Appearance")
+                                Section {
+                                    Item(padding = 16.dp) {
                                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                             // Orientation
                                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -995,8 +1000,8 @@ fun FactoryCardSettings(
                                     }
                                 }
                             } else if (isCamera) {
-                                section {
-                                    item {
+                                Section {
+                                    Item {
                                         OutlinedTextField(
                                             value = name,
                                             onValueChange = { name = it },
@@ -1007,9 +1012,9 @@ fun FactoryCardSettings(
                                     }
                                 }
 
-                                title("Snapshot refresh")
-                                section {
-                                    item(padding = 16.dp) {
+                                Title("Snapshot refresh")
+                                Section {
+                                    Item(padding = 16.dp) {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Text(
                                                 "How often the dashboard thumbnail updates",
@@ -1030,8 +1035,8 @@ fun FactoryCardSettings(
                                 }
                             } else {
                                 // ── Name ─────────────────────────────────────────────────
-                                section {
-                                    item {
+                                Section {
+                                    Item {
                                         OutlinedTextField(
                                             value = name,
                                             onValueChange = { name = it },
@@ -1044,8 +1049,8 @@ fun FactoryCardSettings(
 
                                 // ── Alarm code (optional) ────────────────────────────────
                                 if (isAlarmEntity) {
-                                    section {
-                                        item {
+                                    Section {
+                                        Item {
                                             Column(modifier = Modifier.fillMaxWidth()) {
                                                 OutlinedTextField(
                                                     value = alarmCode,
@@ -1071,9 +1076,9 @@ fun FactoryCardSettings(
                                 }
 
                                 // ── State Text Template ──────────────────────────────────
-                                title("State text")
-                                section {
-                                    item(padding = 16.dp) {
+                                Title("State text")
+                                Section {
+                                    Item(padding = 16.dp) {
                                         Column(modifier = Modifier.fillMaxWidth()) {
                                             SettingsTextField(
                                                 value = stateTemplate,
@@ -1090,7 +1095,7 @@ fun FactoryCardSettings(
                                         }
                                     }
 
-                                    item(padding = 0.dp) {
+                                    Item(padding = 0.dp) {
                                         Column(modifier = Modifier.fillMaxWidth()) {
                                             Text(
                                                 text = "Quick placeholders",
@@ -1138,7 +1143,7 @@ fun FactoryCardSettings(
                                         }
                                     }
 
-                                    item {
+                                    Item {
                                         Column(modifier = Modifier.fillMaxWidth()) {
                                             Spacer(Modifier.height(12.dp))
                                             Text(
@@ -1247,9 +1252,9 @@ fun FactoryCardSettings(
 
                                 // ── Spec toggles ──────────────────────────────────────────
                                 if (spec.toggles.isNotEmpty()) {
-                                    section {
+                                    Section {
                                         spec.toggles.forEach { toggle ->
-                                            item(padding = 16.dp) {
+                                            Item(padding = 16.dp) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     modifier = Modifier.fillMaxWidth()
@@ -1279,7 +1284,7 @@ fun FactoryCardSettings(
                                 }
 
                                 // ── Features header (collapsible) ─────────────────────────
-                                item {
+                                Item {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
@@ -1301,7 +1306,7 @@ fun FactoryCardSettings(
 
                                 if (featuresExpanded) {
                                     // ── Reorderable feature rows ──────────────────────────
-                                    item {
+                                    Item {
                                         Box {
                                             Spacer(Modifier.height(5.dp))
                                             Box(
@@ -1309,7 +1314,7 @@ fun FactoryCardSettings(
                                                     .fillMaxWidth()
                                                     .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(4.dp))
                                             ) {
-                                                ReorderableColumn(
+                                                MotionReorderableColumn(
                                                     list = visibleRows,
                                                     onSettle = { from, to ->
                                                         if (from != to) {
@@ -1325,7 +1330,7 @@ fun FactoryCardSettings(
                                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                                     modifier = Modifier.fillMaxWidth()
                                                 ) { _, rowId, isDragging, visualIndex ->
-                                                    ReorderableItem {
+                                                    MotionReorderableItem {
                                                         val isPicker = spec.rows.filterIsInstance<PickerRowSpec>().any { it.id == rowId }
                                                         val isCustom = rowId.startsWith("custom_")
 
@@ -1432,7 +1437,7 @@ fun FactoryCardSettings(
                                     }
 
                                     // ── Add feature ───────────────────────────────────────
-                                    item {
+                                    Item {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1492,14 +1497,14 @@ fun FactoryCardSettings(
                             }
                         }
                         if (selectedPage == "Layout") {
-                                title("Layout")
+                                Title("Layout")
 
                                     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
                                     val activeSpanX = if (isLandscape) effectiveSpanXLand else effectiveSpanX
                                     val activeSpanY = if (isLandscape) effectiveSpanYLand else effectiveSpanY
                                     val activeDisplaySpanY = cardLayoutDisplaySpanY(activeSpanY, minSpanY)
                                     val activeColumns = if (isLandscape) landscapeColumns else portraitColumns
-                                    item {
+                                    Item {
                                         val previewHeight = cardLayoutPreviewHeight(activeSpanY)
 
                                         Column(modifier = Modifier.padding(bottom = 4.dp)) {
@@ -1540,7 +1545,15 @@ fun FactoryCardSettings(
                                                 Box(
                                                     modifier = Modifier
                                                         .weight(activeSpanX.toFloat())
-                                                        .height(previewHeight)
+                                                        // Auto-fit grows to the card's rows like the
+                                                        // dashboard does; a chosen height is exact.
+                                                        .then(
+                                                            if (if (isLandscape) isDefaultHeightLand else isDefaultHeight) {
+                                                                Modifier.heightIn(min = previewHeight)
+                                                            } else {
+                                                                Modifier.height(previewHeight)
+                                                            }
+                                                        )
                                                         .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
                                                 ) {
                                                     FactoryCard(
@@ -1562,8 +1575,8 @@ fun FactoryCardSettings(
                                         }
                                     }
 
-                                    section {
-                                        item(padding = 16.dp) {
+                                    Section {
+                                        Item(padding = 16.dp) {
                                             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                                 if (!isCamera) {
                                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -1627,7 +1640,7 @@ fun FactoryCardSettings(
                                 !isCamera && com.feldman.ha.widgets.CardWidgetPinner.canPin(context, entity.entity_id)
                             }
                             if (canPinWidget) {
-                                item {
+                                Item {
                                     Text(
                                         "Home screen",
                                         style = MaterialTheme.typography.labelLarge,
@@ -1635,8 +1648,8 @@ fun FactoryCardSettings(
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
                                     )
                                 }
-                                section {
-                                    item(padding = 16.dp) {
+                                Section {
+                                    Item(padding = 16.dp) {
                                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                             Text(
                                                 "Add this card to your home screen as a widget. Its name, features, order and options are carried over.",
@@ -1665,7 +1678,7 @@ fun FactoryCardSettings(
                                 }
                             }
 
-                            item {
+                            Item {
                                 Text(
                                     "Saved setups",
                                     style = MaterialTheme.typography.labelLarge,
@@ -1673,8 +1686,8 @@ fun FactoryCardSettings(
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
                                 )
                             }
-                            section {
-                                item(padding = 16.dp) {
+                            Section {
+                                Item(padding = 16.dp) {
                                     var presetSaved by remember(entity.entity_id) { mutableStateOf(false) }
                                     var presetName by remember(entity.entity_id) { mutableStateOf(name) }
                                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1718,7 +1731,7 @@ fun FactoryCardSettings(
                                 }
                             }
 
-                            item { Spacer(Modifier.height(128.dp)) }
+                            Item { Spacer(Modifier.height(128.dp)) }
                         }
 
                         // Fullscreen editor overlays and the floating save dock are Box children,
@@ -1893,16 +1906,13 @@ fun ConfigureCardSaveDock(
                 .padding(horizontal = 16.dp)
                 .padding(top = 20.dp, bottom = 12.dp)
                 .navigationBarsPadding(),
-            width = buttonWidth,
-            height = 64.dp,
-            fontSize = 20.sp,
-            iconSize = 22.dp,
-            defaultState = MotionButtonState(
+            states = MotionButtonDefaults.states(default = MotionButtonState(
                 backgroundColor = if (enabled) scheme.primary else scheme.surfaceVariant,
                 contentColor = if (enabled) scheme.onPrimary else scheme.onSurfaceVariant,
                 outlineWidth = 0.dp,
                 outlineColor = scheme.outline
-            )
+            )),
+            sizes = MotionButtonDefaults.sizes(width = buttonWidth, height = 64.dp, fontSize = 20.sp, iconSize = 22.dp)
         )
     }
 }
@@ -2371,5 +2381,5 @@ private fun FactoryCardSettingsContainer(
 
 @Composable
 private fun OptionalAppTheme(useAppTheme: Boolean, content: @Composable () -> Unit) {
-    if (useAppTheme) AppTheme { content() } else content()
+    if (useAppTheme) MotionTheme { content() } else content()
 }

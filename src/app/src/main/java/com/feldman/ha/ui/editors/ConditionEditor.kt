@@ -17,7 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.feldman.ha.data.HAEntity
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 
 // Reusable visibility/label condition tree editor. Shared by the custom-feature page,
 // the button label editor and the widget configure activity, so it lives outside all of them.

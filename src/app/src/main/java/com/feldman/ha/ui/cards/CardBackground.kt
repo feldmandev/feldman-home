@@ -11,9 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.dp
-import com.feldman.motion.ThemeRepository
-import com.feldman.motion.isDarkTheme
-import com.feldman.motion.themeColors
+import com.feldman.motion.*
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.ktx.rememberDynamicScheme
@@ -98,24 +96,25 @@ val LocalPopupsAllowed = androidx.compose.runtime.compositionLocalOf { true }
  *
  * Those resources are framework-owned and always track the wallpaper, so with dynamic color off
  * they would ignore the seed color picked in theme settings. In that case derive the same tones
- * from that seed instead, using the palette AppTheme builds the rest of the scheme from.
+ * from that seed instead, using the palette MotionTheme builds the rest of the scheme from.
  */
 @Composable
 private fun secondaryTint(lightTone: Int, darkTone: Int, lightRes: Int, darkRes: Int): Color {
     val context = LocalContext.current
-    val themeRepository = remember(context) { ThemeRepository(context) }
+    val themeRepository = remember(context) { MotionThemeRepository(context) }
     val dynamicColor by themeRepository.dynamicColor.collectAsState(initial = true)
-    val dark = isDarkTheme()
+    val dark = isMotionDarkTheme()
 
     if (dynamicColor) return colorResource(if (dark) darkRes else lightRes)
 
-    val themeColorIndex by themeRepository.themeColor.collectAsState(initial = 0)
-    val vibrantPalette by themeRepository.tintPalette.collectAsState(initial = false)
-    val seedPair = themeColors[themeColorIndex.coerceIn(0, themeColors.lastIndex)]
+    val themeColorIndex by themeRepository.themeColor.collectAsState(initial = themeRepository.initialThemeColor)
+    val paletteStyle by themeRepository.paletteStyle.collectAsState(initial = themeRepository.initialPaletteStyle)
+    val seeds = MotionThemeDefaults.SeedColors
+    val seedPair = seeds[themeColorIndex.coerceIn(0, seeds.lastIndex)]
     val scheme = rememberDynamicScheme(
         seedColor = if (dark) seedPair.dark else seedPair.light,
         isDark = dark,
-        style = if (vibrantPalette) PaletteStyle.Vibrant else PaletteStyle.TonalSpot,
+        style = paletteStyle,
         specVersion = ColorSpec.SpecVersion.SPEC_2025
     )
     return Color(scheme.secondaryPalette.tone(if (dark) darkTone else lightTone))

@@ -16,8 +16,7 @@ import com.feldman.ha.api.FrigateRecordingHour
 import com.feldman.ha.api.HomeAssistantApi
 import com.feldman.ha.api.HomeAssistantOAuthSession
 import com.feldman.ha.data.HAEntity
-import com.feldman.motion.navigation.Dest
-import com.feldman.motion.navigation.Navigator
+import com.feldman.motion.*
 import com.github.skydoves.navgraph.annotations.NavPreview
 import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -74,7 +73,7 @@ internal fun HACameraDestinationPreview() {
 @Preview(name = "Custom feature detail", device = PreviewDevice, showBackground = true)
 @Composable
 internal fun CustomFeatureDetailDestinationPreview() {
-    com.feldman.motion.AppTheme {
+    com.feldman.motion.MotionTheme {
         CustomFeatureDetailPreviewContent(
             title = "Edit Custom Feature",
             label = "Evening scene",
@@ -135,7 +134,7 @@ private fun RealDestinationPreview(dest: AppDest) {
         )
     }
 
-    com.feldman.motion.AppTheme {
+    com.feldman.motion.MotionTheme {
         CompositionLocalProvider(
             LocalAppState provides appState,
             LocalCameraGridPreviewConfig provides cameraGridConfig,
@@ -233,8 +232,8 @@ private fun rememberPreviewAppState(entities: List<HAEntity>): AppState {
     )
 }
 
-private object PreviewNavigator : Navigator {
-    override fun invoke(dest: Dest, resetStack: Boolean) = Unit
+private object PreviewNavigator : MotionNavigator {
+    override fun invoke(dest: MotionDest, resetStack: Boolean) = Unit
 }
 
 private class PreviewHomeAssistantApi(

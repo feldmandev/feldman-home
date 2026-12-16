@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.collection.intSetOf
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import com.feldman.ha.api.HaNetwork
 import com.feldman.ha.mobile.MobileAppRegistration
 import com.feldman.ha.mobile.MobileAppSensorService
 import com.feldman.ha.mobile.MobileAppSensorUpdateWorker
@@ -35,22 +36,37 @@ class HAApplication : Application() {
         WidgetSyncLogger.log(this, "App: Application onCreate - process: $currentProcessName")
 
         if (currentProcessName == packageName) {
-            WidgetRefreshScheduler.cancel(this)
-            WidgetRefreshScheduler.stopWebSocket(this)
-            WidgetSyncWatchdog.cancel(this)
-            MobileAppSensorUpdateWorker.schedule(this)
-            // schedule() uses ExistingPeriodicWorkPolicy.UPDATE, which keeps the *existing* next
-            // run time — so on its own, an app update that adds new sensors would not tell Home
-            // Assistant about them until the current 15-minute period elapses, and longer if the
-            // device is dozing. This reconciles on every launch instead.
-            WidgetSyncLogger.log(
-                this,
-                "App: mobile app registered=${MobileAppRegistration.isRegistered(this)}"
-            )
-            MobileAppSensorUpdateWorker.enqueueNow(this, fullSync = true)
+            HaNetwork.start(this)
+            // Everything else is housekeeping. Keep it off the main thread: this process is
+            // also started by every widget tap, and a slow onCreate delays both the tap and
+            // the app's first frame.
+            CoroutineScope(Dispatchers.IO).launch {
+                WidgetRefreshScheduler.cancel(this@HAApplication)
+                WidgetSyncWatchdog.cancel(this@HAApplication)
+                MobileAppSensorUpdateWorker.schedule(this@HAApplication)
+                WidgetSyncLogger.log(
+                    this@HAApplication,
+                    "App: mobile app registered=${MobileAppRegistration.isRegistered(this@HAApplication)}"
+                )
+                // schedule() keeps the existing period, so an update that adds sensors would not
+                // reach Home Assistant until the period elapsed. Reconcile once per app version.
+                if (firstLaunchOfThisVersion()) {
+                    MobileAppSensorUpdateWorker.enqueueNow(this@HAApplication, fullSync = true)
+                    publishWidgetPreviews()
+                }
+            }
             MobileAppSensorService.start(this)
-            publishWidgetPreviews()
         }
+    }
+
+    private fun firstLaunchOfThisVersion(): Boolean {
+        val prefs = getSharedPreferences("app_state", MODE_PRIVATE)
+        val version = runCatching {
+            packageManager.getPackageInfo(packageName, 0).longVersionCode
+        }.getOrDefault(0L)
+        if (prefs.getLong("last_launched_version", -1L) == version) return false
+        prefs.edit { putLong("last_launched_version", version) }
+        return true
     }
 
     private fun publishWidgetPreviews() {

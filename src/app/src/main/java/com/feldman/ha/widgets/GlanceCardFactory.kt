@@ -399,9 +399,9 @@ class WidgetCardScope internal constructor() {
     }
 
     fun counterRow(
-        value: Int,
-        min: Int = Int.MIN_VALUE,
-        max: Int = Int.MAX_VALUE,
+        valueText: String,
+        canDec: Boolean = true,
+        canInc: Boolean = true,
         decIcon: Any? = null,
         incIcon: Any? = null,
         onDec: Action,
@@ -413,9 +413,6 @@ class WidgetCardScope internal constructor() {
             val btnHeight = info.buttonHeightDp.dp
             val iconSize = (info.buttonHeightDp * 0.45f).dp
             val fontSize = (info.buttonHeightDp * 0.35f).sp
-
-            val canDec = value > min
-            val canInc = value < max
 
             val ctx = androidx.glance.LocalContext.current
             val dIcon = resolvePickerIcon(ctx, decIcon ?: "remove") ?: ImageProvider(com.feldman.ha.R.drawable.ic_minus)
@@ -435,7 +432,7 @@ class WidgetCardScope internal constructor() {
                     .cornerRadius(btnHeight / 2)
 
                 Box(
-                    modifier = if (canDec) decModifier.clickable(onDec) else decModifier,
+                    modifier = decModifier.clickable(onDec),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
@@ -453,7 +450,7 @@ class WidgetCardScope internal constructor() {
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = value.toString(),
+                            text = valueText,
                             style = TextStyle(
                                 color = info.widgetColors.onBackground,
                                 fontSize = (fontSize.value * 1.2f).sp,
@@ -483,7 +480,7 @@ class WidgetCardScope internal constructor() {
                     .cornerRadius(btnHeight / 2)
 
                 Box(
-                    modifier = if (canInc) incModifier.clickable(onInc) else incModifier,
+                    modifier = incModifier.clickable(onInc),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(

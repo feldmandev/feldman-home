@@ -17,7 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
-import com.feldman.motion.SettingsScaffold
+import com.feldman.motion.*
 
 /**
  * Size of the dashboard grid. Every choice writes straight to prefs and the dashboard picks it up
@@ -39,14 +39,14 @@ fun DashboardSettingsPage(onBack: () -> Unit) {
     var rowsPortrait by remember { mutableIntStateOf(prefs.getInt("grid_rows_portrait", 0)) }
     var rowsLandscape by remember { mutableIntStateOf(prefs.getInt("grid_rows_landscape", 0)) }
 
-    SettingsScaffold(
+    MotionScaffold(
         title = "Dashboard",
-        scaffoldModifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         topBar = { SettingsTopBar("Dashboard", onBack) }
     ) {
-        title("Grid size")
-        section {
-            item(padding = 16.dp) {
+        Title("Grid size")
+        Section {
+            Item(padding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     GridSettingRow(
                         label = "Columns (portrait)",
@@ -86,7 +86,7 @@ fun DashboardSettingsPage(onBack: () -> Unit) {
                     )
                 }
             }
-            item(padding = 16.dp) {
+            Item(padding = 16.dp) {
                 Text(
                     text = "Auto fits the grid to your screen. Cards keep their own size within it — " +
                         "resize an individual card from its settings.",

@@ -85,9 +85,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.feldman.ha.api.HomeAssistantOAuthSession
 import com.feldman.ha.api.provideHAApi
-import com.feldman.motion.rememberSymbolPainter
-import com.feldman.motion.MotionButton
-import com.feldman.motion.MotionButtonState
+import com.feldman.motion.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -520,16 +518,13 @@ private fun SetupSaveDock(
                         icon = "arrow_back",
                         enabled = !isSaving,
                         onClick = onBack,
-                        width = buttonWidth,
-                        height = 64.dp,
-                        fontSize = 20.sp,
-                        iconSize = 22.dp,
-                        defaultState = MotionButtonState(
+                        states = MotionButtonDefaults.states(default = MotionButtonState(
                             backgroundColor = if (!isSaving) scheme.surfaceVariant else scheme.surfaceVariant.copy(alpha = 0.38f),
                             contentColor = if (!isSaving) scheme.onSurfaceVariant else scheme.onSurfaceVariant.copy(alpha = 0.38f),
                             outlineWidth = 0.dp,
                             outlineColor = scheme.outline
-                        )
+                        )),
+                        sizes = MotionButtonDefaults.sizes(width = buttonWidth, height = 64.dp, fontSize = 20.sp, iconSize = 22.dp)
                     )
                 }
 
@@ -545,16 +540,13 @@ private fun SetupSaveDock(
                     onClick = {
                         if (nextEnabled) onNext()
                     },
-                    width = buttonWidth,
-                    height = 64.dp,
-                    fontSize = 20.sp,
-                    iconSize = 22.dp,
-                    defaultState = MotionButtonState(
+                    states = MotionButtonDefaults.states(default = MotionButtonState(
                         backgroundColor = if (nextEnabled) scheme.primary else scheme.surfaceVariant,
                         contentColor = if (nextEnabled) scheme.onPrimary else scheme.onSurfaceVariant,
                         outlineWidth = 0.dp,
                         outlineColor = scheme.outline
-                    )
+                    )),
+                    sizes = MotionButtonDefaults.sizes(width = buttonWidth, height = 64.dp, fontSize = 20.sp, iconSize = 22.dp)
                 )
             }
 
@@ -640,14 +632,13 @@ private fun InstanceStep(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(64.dp),
-            fontSize = 20.sp,
-            iconSize = 22.dp,
-            defaultState = MotionButtonState(
+            states = MotionButtonDefaults.states(default = MotionButtonState(
                 backgroundColor = Color.Transparent,
                 contentColor = if (scanEnabled) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
                 outlineWidth = 1.5.dp,
                 outlineColor = if (scanEnabled) colorScheme.outline else colorScheme.outline.copy(alpha = 0.38f)
-            )
+            )),
+            sizes = MotionButtonDefaults.sizes(fontSize = 20.sp, iconSize = 22.dp)
         )
 
         if (isScanning && discovered.isEmpty()) {
@@ -747,14 +738,13 @@ private fun TokenStep(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(64.dp),
-            fontSize = 20.sp,
-            iconSize = 22.dp,
-            defaultState = MotionButtonState(
+            states = MotionButtonDefaults.states(default = MotionButtonState(
                 backgroundColor = colorScheme.primary,
                 contentColor = colorScheme.onPrimary,
                 outlineWidth = 0.dp,
                 outlineColor = colorScheme.outline
-            )
+            )),
+            sizes = MotionButtonDefaults.sizes(fontSize = 20.sp, iconSize = 22.dp)
         )
 
         Spacer(Modifier.height(18.dp))

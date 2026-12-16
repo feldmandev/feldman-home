@@ -36,3 +36,5 @@
     public static *** w(...);
     public static *** e(...);
 }
+# Motion's map components reference MapLibre, which this app excludes.
+-dontwarn org.maplibre.**

@@ -6,8 +6,7 @@ import androidx.compose.runtime.Composable
 import com.github.skydoves.navgraph.annotations.NavDestination
 import com.github.skydoves.navgraph.annotations.NavEdge
 import com.github.skydoves.navgraph.annotations.NavGraphRoot
-import com.feldman.motion.navigation.Dest
-import com.feldman.motion.navigation.Navigator
+import com.feldman.motion.*
 import com.feldman.ha.ui.pages.CamerasPage
 import com.feldman.ha.ui.pages.FrigateCameraPage
 import com.feldman.ha.ui.pages.HomeAssistantCameraPage
@@ -21,7 +20,6 @@ import com.feldman.ha.ui.pages.AppearancePage
 import com.feldman.ha.ui.pages.HomePage
 import com.feldman.ha.R
 import com.feldman.ha.ui.pages.CustomFeatureDetailPage
-import com.feldman.motion.navigation.PaneType
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.parcelize.Parcelize
@@ -29,7 +27,7 @@ import kotlinx.parcelize.IgnoredOnParcel
 
 @Serializable
 @Parcelize
-sealed class AppDest : Dest {
+sealed class AppDest : MotionDest {
 
     @NavGraphRoot
     @NavEdge(to = Grid::class, label = "bottom bar: cameras")
@@ -51,7 +49,7 @@ sealed class AppDest : Dest {
 
         @NavDestination(route = Dashboard::class)
         @Composable
-        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+        override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
             val state = LocalAppState.current
             com.feldman.ha.ui.pages.HomePage(
                 api = state.api,
@@ -111,7 +109,7 @@ sealed class AppDest : Dest {
 
         @NavDestination(route = Grid::class)
         @Composable
-        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+        override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
             val state = LocalAppState.current
             CamerasPage(
                 frigateUrl = frigateUrl,
@@ -138,14 +136,14 @@ sealed class AppDest : Dest {
         override val outlineIcon = 0
         @IgnoredOnParcel
         @Transient
-        override val pane = PaneType.DETAIL
+        override val pane = MotionPaneType.DETAIL
         @IgnoredOnParcel
         @Transient
         override val parent = Grid(frigateUrl, token)
 
         @NavDestination(route = Detail::class)
         @Composable
-        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+        override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
             val state = LocalAppState.current
             FrigateCameraPage(
                 cameraName = cameraName,
@@ -183,7 +181,7 @@ sealed class AppDest : Dest {
         @NavEdge(to = CameraSettings::class, label = "cameras")
         @NavEdge(to = PhoneSettings::class, label = "phone")
         @Composable
-        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+        override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
             val state = LocalAppState.current
             SettingsPage(
                 onBack = onBack,
@@ -215,7 +213,7 @@ sealed class AppDest : Dest {
 
         @NavDestination(route = ConnectionSettings::class)
         @Composable
-        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+        override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
             val state = LocalAppState.current
             ConnectionSettingsPage(
                 initialBaseUrl = state.baseUrl,
@@ -245,7 +243,7 @@ sealed class AppDest : Dest {
 
         @NavDestination(route = DashboardSettings::class)
         @Composable
-        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+        override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
             DashboardSettingsPage(onBack = onBack)
         }
     }
@@ -268,7 +266,7 @@ sealed class AppDest : Dest {
 
         @NavDestination(route = ScreensaverSettings::class)
         @Composable
-        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+        override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
             ScreensaverSettingsPage(onBack = onBack)
         }
     }
@@ -290,7 +288,7 @@ sealed class AppDest : Dest {
 
         @NavDestination(route = CameraSettings::class)
         @Composable
-        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+        override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
             val state = LocalAppState.current
             CameraSettingsPage(
                 baseUrl = state.baseUrl,
@@ -320,7 +318,7 @@ sealed class AppDest : Dest {
 
         @NavDestination(route = PhoneSettings::class)
         @Composable
-        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+        override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
             PhoneSettingsPage(onBack = onBack)
         }
     }
@@ -343,7 +341,7 @@ sealed class AppDest : Dest {
 
         @NavDestination(route = ThemeSettings::class)
         @Composable
-        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+        override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
             AppearancePage(onBack = onBack)
         }
     }
@@ -366,7 +364,7 @@ sealed class AppDest : Dest {
 
         @NavDestination(route = HACamera::class)
         @Composable
-        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+        override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
             val state = LocalAppState.current
             HomeAssistantCameraPage(
                 entityId = entityId,
@@ -398,7 +396,7 @@ sealed class AppDest : Dest {
 
         @NavDestination(route = CustomFeatureDetail::class)
         @Composable
-        override fun Content(onNavigate: Navigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
+        override fun Content(onNavigate: MotionNavigator, onBack: () -> Unit, searchQuery: String, onFabAction: ((() -> Unit) -> Unit) -> Unit) {
             val state = LocalAppState.current
             CustomFeatureDetailPage(
                 entityId = entityId,

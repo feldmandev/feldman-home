@@ -32,8 +32,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.feldman.ha.mobile.MobileSensorDefinition
-import com.feldman.motion.MotionButton
-import com.feldman.motion.MotionButtonState
+import com.feldman.motion.*
 import androidx.compose.ui.text.font.FontWeight
 
 /** Runtime permission the local-network scan needs on API 37+. */
@@ -159,16 +158,13 @@ internal fun SettingsSaveDock(
                 .padding(horizontal = 16.dp)
                 .padding(top = 20.dp, bottom = 12.dp)
                 .navigationBarsPadding(),
-            width = buttonWidth,
-            height = 64.dp,
-            fontSize = 20.sp,
-            iconSize = 22.dp,
-            defaultState = MotionButtonState(
+            states = MotionButtonDefaults.states(default = MotionButtonState(
                 backgroundColor = colorScheme.primary,
                 contentColor = colorScheme.onPrimary,
                 outlineWidth = 0.dp,
                 outlineColor = colorScheme.outline
-            )
+            )),
+            sizes = MotionButtonDefaults.sizes(width = buttonWidth, height = 64.dp, fontSize = 20.sp, iconSize = 22.dp)
         )
     }
 }

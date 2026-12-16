@@ -23,7 +23,7 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import com.feldman.ha.api.getFrigateApiUrl
 import com.feldman.ha.ui.camera.videoplayer.VideoPlayer
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 import kotlinx.coroutines.delay
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets

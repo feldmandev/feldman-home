@@ -22,17 +22,12 @@ class HomeAssistantWebSocket(
     private val onFailure: ((Throwable) -> Unit)? = null,
     label: String = "?"
 ) {
-    private companion object {
-        val sharedClient = OkHttpClient.Builder()
-            .pingInterval(30, TimeUnit.SECONDS)
-            .build()
-    }
 
     private val entityIds = initialEntityIds.toMutableList()
     // label distinguishes the concurrent sockets in logs (UI dashboard vs widget service),
     // which otherwise share one tag and are impossible to tell apart.
     private val TAG = "HA_WS/$label"
-    private val client = sharedClient
+    private val client = HaNetwork.client
     
     @Volatile private var webSocket: WebSocket? = null
     @Volatile private var disconnecting = false

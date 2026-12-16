@@ -34,6 +34,9 @@ interface HomeAssistantApi {
     @GET("services")
     suspend fun getServices(): List<Map<String, Any>>
 
+    /** Home Assistant's core config: unit system, location name, version. */
+    suspend fun getConfig(): Map<String, Any> = emptyMap()
+
     @POST("services/{domain}/{service}")
     suspend fun callService(
         @Path("domain") domain: String,
@@ -63,6 +66,9 @@ private interface AuthorizedHomeAssistantApi {
 
     @GET("services")
     suspend fun getServices(@Header("Authorization") authorization: String): List<Map<String, Any>>
+
+    @GET("config")
+    suspend fun getConfig(@Header("Authorization") authorization: String): Map<String, Any>
 
     @POST("services/{domain}/{service}")
     suspend fun callService(
@@ -309,6 +315,11 @@ private class RealHomeAssistantApi(
             delegate.getServices(authorization())
         }
 
+    override suspend fun getConfig(): Map<String, Any> =
+        execute("GET", "${apiUrl}config") {
+            delegate.getConfig(authorization())
+        }
+
     override suspend fun callService(
         domain: String,
         service: String,
@@ -399,6 +410,11 @@ private val demoApi = object : HomeAssistantApi {
             mapOf("domain" to "vacuum", "services" to mapOf("start" to emptyMap<String, Any>(), "pause" to emptyMap<String, Any>(), "return_to_base" to emptyMap<String, Any>())),
             mapOf("domain" to "fan", "services" to mapOf("turn_on" to emptyMap<String, Any>(), "turn_off" to emptyMap<String, Any>(), "set_percentage" to emptyMap<String, Any>()))
         )
+
+    override suspend fun getConfig(): Map<String, Any> = mapOf(
+        "location_name" to "Demo Home",
+        "unit_system" to mapOf("temperature" to "°C", "length" to "km", "mass" to "g", "volume" to "L")
+    )
 
     override suspend fun callService(
         domain: String,
@@ -491,6 +507,7 @@ private fun provideRealHAApi(
     return try {
         val delegate = Retrofit.Builder()
             .baseUrl(apiUrl)
+            .client(HaNetwork.client)
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(AuthorizedHomeAssistantApi::class.java)

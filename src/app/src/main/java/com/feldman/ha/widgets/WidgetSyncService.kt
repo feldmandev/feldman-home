@@ -17,10 +17,12 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.appwidget.state.updateAppWidgetState
+import com.feldman.ha.api.HaNetwork
 import com.feldman.ha.api.HomeAssistantWebSocket
 import com.feldman.ha.api.getStoredWebSocket
 import com.feldman.ha.widgets.generated.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.drop
 
 class WidgetSyncService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -37,6 +39,9 @@ class WidgetSyncService : Service() {
         private const val NOTIFICATION_ID = 101
         private const val TAG = "HA_SyncService"
         private const val HEALTHY_TICK_WINDOW_MS = 90_000L
+        private const val STATE_COALESCE_MS = 150L
+        private const val RECONNECT_MIN_MS = 2_000L
+        private const val RECONNECT_MAX_MS = 30_000L
         
         const val ACTION_WAKE = "com.feldman.ha.action.WAKE"
         const val ACTION_SLEEP = "com.feldman.ha.action.SLEEP"
@@ -182,22 +187,24 @@ class WidgetSyncService : Service() {
                     Log.d(TAG, "WebSocket already exists, skipping init")
                 }
 
-                // Event listener loop
-                val lastEntityUpdateTime = mutableMapOf<String, Long>()
+                // Event listener loop. Bursts are coalesced per entity rather than dropped: the
+                // old 1 s throttle discarded the *last* event of a burst, so a lock that went
+                // "unlocking" -> "unlocked" quickly stayed on "unlocking" until the next poll.
+                val pendingStates = java.util.concurrent.ConcurrentHashMap<String, com.feldman.ha.data.HAEntity>()
                 launch {
                     Log.d(TAG, "SyncJob: Starting WebSocket listener")
                     try {
                         webSocket?.stateChanges?.collect { haEntity ->
-                            val now = System.currentTimeMillis()
-                            val lastUpdate = lastEntityUpdateTime[haEntity.entity_id] ?: 0L
-                            if (now - lastUpdate < 1000L) {
-                                // Log.v(TAG, "Throttling update for ${haEntity.entity_id}")
-                                return@collect
+                            val id = haEntity.entity_id
+                            if (pendingStates.put(id, haEntity) == null) {
+                                launch {
+                                    delay(STATE_COALESCE_MS)
+                                    pendingStates.remove(id)?.let { latest ->
+                                        Log.d(TAG, "SyncJob: applying state change for $id")
+                                        processEntityUpdate(latest)
+                                    }
+                                }
                             }
-                            lastEntityUpdateTime[haEntity.entity_id] = now
-                            
-                            Log.d(TAG, "SyncJob: Received state change for ${haEntity.entity_id}")
-                            processEntityUpdate(haEntity)
                         }
                     } catch (e: CancellationException) {
                         Log.d(TAG, "WebSocket listener cancelled")
@@ -253,6 +260,41 @@ class WidgetSyncService : Service() {
                                 Log.e(TAG, "loop: error", e)
                             }
                         }
+                    }
+                }
+
+                // Network changes (mobile data <-> Wi-Fi) leave the socket bound to the old
+                // network. Reconnect at once and refresh, rather than waiting for a ping timeout.
+                launch {
+                    HaNetwork.generation.drop(1).collect {
+                        WidgetSyncLogger.log(applicationContext, "Service: network changed, reconnecting")
+                        webSocket?.disconnect()
+                        webSocket?.connect()
+                        updateFactoryWidgets(applicationContext, null, null, refreshFromApi = true)
+                    }
+                }
+
+                // Reconnect quickly after a drop instead of waiting for the minute-long tick.
+                launch {
+                    var backoff = RECONNECT_MIN_MS
+                    while (isActive) {
+                        delay(backoff)
+                        val socket = webSocket ?: continue
+                        if (socket.isConnected) {
+                            backoff = RECONNECT_MIN_MS
+                            continue
+                        }
+                        if (WidgetNetworkGate.canAttemptForegroundNetwork(applicationContext, "service reconnect", respectBackoff = false)) {
+                            socket.connect()
+                        }
+                        backoff = (backoff * 2).coerceAtMost(RECONNECT_MAX_MS)
+                    }
+                }
+
+                // Refresh what was missed while the socket was down.
+                launch {
+                    webSocket?.connectedEvents?.collect {
+                        updateFactoryWidgets(applicationContext, null, null, refreshFromApi = true)
                     }
                 }
 

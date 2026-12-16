@@ -8,27 +8,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
-import com.feldman.motion.navigation.Dest
-import com.feldman.motion.navigation.DestBackStack
-import com.feldman.motion.navigation.MotionNavigationPage
-import com.feldman.motion.navigation.MotionNavigationState
-import com.feldman.motion.navigation.Navigator
-import com.feldman.motion.navigation.paneMetadata
+import com.feldman.motion.*
 import kotlin.reflect.KClass
 
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
 fun AppNavHost(
-    backStack: DestBackStack,
+    backStack: MotionDestBackStack,
     destinations: List<AppDest>,
-    navigationState: MotionNavigationState<Dest>,
+    navigationState: MotionNavigationState<MotionDest>,
     dashboardBackgroundColor: Color,
     modifier: Modifier = Modifier,
     // The adaptive strategy requires an Activity or WindowContext.
     adaptive: Boolean = true
 ) {
     val sceneStrategies = if (adaptive) {
-        listOf(rememberListDetailSceneStrategy<Dest>())
+        listOf(rememberListDetailSceneStrategy<MotionDest>())
     } else {
         emptyList()
     }
@@ -44,12 +39,12 @@ fun AppNavHost(
         entryProvider = entryProvider {
             for (destInstance in destinations) {
                 @Suppress("UNCHECKED_CAST")
-                val clazz = destInstance::class as KClass<Dest>
+                val clazz = destInstance::class as KClass<MotionDest>
 
                 addEntryProvider(
                     clazz = clazz,
                     clazzContentKey = { it },
-                    metadata = destInstance.paneMetadata()
+                    metadata = destInstance.motionPaneMetadata()
                 ) { dest ->
                     MotionNavigationPage(
                         state = navigationState,
@@ -61,8 +56,8 @@ fun AppNavHost(
                         }
                     ) {
                         dest.Content(
-                            onNavigate = object : Navigator {
-                                override fun invoke(dest: Dest, resetStack: Boolean) {
+                            onNavigate = object : MotionNavigator {
+                                override fun invoke(dest: MotionDest, resetStack: Boolean) {
                                     if (resetStack) {
                                         backStack.resetTo(dest)
                                     } else {

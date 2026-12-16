@@ -35,8 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.feldman.ha.data.HAEntity
-import com.feldman.motion.SettingsScaffold
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 import com.feldman.ha.ui.cards.evaluateCondition
 import com.feldman.ha.ui.cards.resolveLabelBlocks
 import com.feldman.ha.ui.cards.newBlockId
@@ -66,8 +65,8 @@ internal fun ButtonLabelEditorPage(
         onBlocksChange(blocks.toMutableList().also { it.add(target, it.removeAt(index)) })
     }
 
-    SettingsScaffold(
-        scaffoldModifier = Modifier.fillMaxSize(),
+    MotionScaffold(
+        modifier = Modifier.fillMaxSize(),
         topBar = {
             CenterAlignedTopAppBar(
                 title = { Text("Button label") },
@@ -87,9 +86,9 @@ internal fun ButtonLabelEditorPage(
         },
         contentWindowInsets = WindowInsets(0.dp)
     ) {
-        title("Preview")
-        section {
-            item(padding = 16.dp) {
+        Title("Preview")
+        Section {
+            Item(padding = 16.dp) {
                 Text(
                     text = resolved.ifBlank { "(empty)" },
                     style = MaterialTheme.typography.titleLarge,
@@ -99,9 +98,9 @@ internal fun ButtonLabelEditorPage(
             }
         }
 
-        title("Blocks")
-        section {
-            item {
+        Title("Blocks")
+        Section {
+            Item {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     if (blocks.isNotEmpty()) {
                         Text(
@@ -179,7 +178,7 @@ internal fun ButtonLabelEditorPage(
             }
         }
 
-        item { Spacer(Modifier.height(128.dp)) }
+        Item { Spacer(Modifier.height(128.dp)) }
     }
 }
 

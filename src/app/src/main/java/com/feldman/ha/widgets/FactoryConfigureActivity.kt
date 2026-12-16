@@ -72,7 +72,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
         val api = getStoredApi(this) ?: provideHAApi(token = token, baseUrl = baseUrl)
 
         setContent {
-            AppTheme {
+            MotionTheme {
                 ConfigureScreen(
                     api = api,
                     spec = spec,
@@ -191,7 +191,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
     ) {
         val context = androidx.compose.ui.platform.LocalContext.current
         val haptic = LocalHapticFeedback.current
-        val themeRepository = remember(context) { ThemeRepository(context) }
+        val themeRepository = remember(context) { MotionThemeRepository(context) }
         val motionLevel by themeRepository.motionLevel.collectAsState(initial = MotionLevel.MEDIUM)
 
         var allEntities by remember { mutableStateOf<List<HAEntity>>(emptyList()) }
@@ -628,7 +628,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
         // ── Main settings UI ──────────────────────────────────────────────────
 
         Box(Modifier.fillMaxSize()) {
-            SettingsScaffold(
+            MotionScaffold(
                 topBar = {
                     CenterAlignedTopAppBar(
                         title = { Text("Configure ${spec.title}") },
@@ -648,8 +648,8 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
             ) {
 
                 // ── Name ──────────────────────────────────────────────────────
-                section {
-                    item {
+                Section {
+                    Item {
                         OutlinedTextField(
                             value = name,
                             onValueChange = { name = it },
@@ -661,8 +661,8 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                 }
 
                 // ── State template ────────────────────────────────────────────
-                section {
-                    item {
+                Section {
+                    Item {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             OutlinedTextField(
                                 value = stateTemplate,
@@ -681,7 +681,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                             )
                         }
                     }
-                    item {
+                    Item {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth()
@@ -697,9 +697,9 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
 
                 // ── Toggles (spec settings) ───────────────────────────────────
                 if (spec.toggles.isNotEmpty()) {
-                    section {
+                    Section {
                         spec.toggles.forEach { toggle ->
-                            item(padding = 16.dp) {
+                            Item(padding = 16.dp) {
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     if (toggle.icon != null) {
                                         Icon(rememberSymbolPainter(toggle.icon), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
@@ -717,16 +717,16 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                 }
 
                 // ── Features (row order + visibility) ─────────────────────────
-                item {
+                Item {
                     Text(
                         "Features",
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp)
                     )
                 }
-                item {
+                Item {
                     Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(4.dp))) {
-                        ReorderableColumn(
+                        MotionReorderableColumn(
                             list = rowOrder.toList(),
                             onSettle = { from, to ->
                                 if (from != to) {
@@ -739,7 +739,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) { idx, rowId, isDragging, _ ->
-                            ReorderableItem {
+                            MotionReorderableItem {
                                 val isPickerRow = spec.rows.filterIsInstance<PickerRowSpec>().any { it.id == rowId }
                                 val rowCount = rowOrder.size
                                 val shape = when {
@@ -792,7 +792,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                 }
 
                 // Add feature (restore hidden rows + add custom features)
-                item {
+                Item {
                     var showAdd by remember { mutableStateOf(false) }
                     Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                         OutlinedButton(onClick = { showAdd = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
@@ -826,9 +826,9 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                 }
 
                 // ── Widget settings ───────────────────────────────────────────
-                title("Widget")
-                section {
-                    item {
+                Title("Widget")
+                Section {
+                    Item {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -845,7 +845,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                             }
                         }
                     }
-                    item(padding = 16.dp) {
+                    Item(padding = 16.dp) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Require authentication", style = MaterialTheme.typography.bodyLarge)
@@ -855,7 +855,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                         }
                     }
                     if (spec.domain == "alarm_control_panel") {
-                        item(padding = 16.dp) {
+                        Item(padding = 16.dp) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 OutlinedTextField(
                                     value = alarmCode,
@@ -877,7 +877,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                             }
                         }
                     }
-                    item(padding = 16.dp) {
+                    Item(padding = 16.dp) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Keep original size", style = MaterialTheme.typography.bodyLarge)
@@ -897,10 +897,10 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
 
                 // ── Secondary entities ────────────────────────────────────────
                 if (spec.entityPickers.isNotEmpty()) {
-                    title("Secondary Entities")
-                    section {
+                    Title("Secondary Entities")
+                    Section {
                         spec.entityPickers.forEach { picker ->
-                            item {
+                            Item {
                                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                                     Text(picker.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                                     Spacer(Modifier.height(8.dp))
@@ -935,9 +935,9 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                 }
 
                 // ── Entity selection ──────────────────────────────────────────
-                title("Entity")
-                section {
-                    item {
+                Title("Entity")
+                Section {
+                    Item {
                         OutlinedTextField(
                             value = entities.firstOrNull { it.entity_id == selected?.entity_id }?.let {
                                 it.attributes["friendly_name"]?.toString() ?: it.entity_id
@@ -950,7 +950,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                             shape = RoundedCornerShape(12.dp)
                         )
                     }
-                    items(entities) { e ->
+                    Items(entities) { e ->
                         val isSel = selected?.entity_id == e.entity_id
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -975,7 +975,7 @@ abstract class FactoryConfigureActivity : ComponentActivity() {
                     }
                 }
 
-                item { Spacer(Modifier.height(128.dp)) }
+                Item { Spacer(Modifier.height(128.dp)) }
             }
 
             // ── Save dock ─────────────────────────────────────────────────────

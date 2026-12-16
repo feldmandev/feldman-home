@@ -50,12 +50,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Spring
-import com.feldman.motion.MotionLevel
-import com.feldman.motion.MotionSpecs
-import com.feldman.motion.ThemeRepository
-import com.feldman.motion.isDarkTheme
-import com.feldman.motion.MotionButton
-import com.feldman.motion.MotionButtonState
+import com.feldman.motion.*
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
@@ -74,7 +69,6 @@ import androidx.compose.ui.unit.Dp
 import com.feldman.ha.ui.camera.CameraCard
 import com.feldman.ha.ui.camera.CameraCardConfig
 import com.feldman.ha.ui.camera.cameraCardConfigFromFactory
-import com.feldman.motion.rememberSymbolPainter
 
 internal fun contentColorFor(bg: Color): Color =
     if (bg.luminance() > 0.5f) Color.Black else Color.White
@@ -248,15 +242,14 @@ fun FactoryCard(
                 onClick = onTap,
                 modifier = modifier.fillMaxSize(),
                 vertical = isVertical,
-                fontSize = 16.sp,
-                iconSize = 26.dp,
-                defaultState = MotionButtonState(
+                states = MotionButtonDefaults.states(default = MotionButtonState(
                     backgroundColor = bg,
                     contentColor = contentColor,
-                    cornerRadius = CARD_CORNER_RADIUS.value,
+                    cornerPercent = CARD_CORNER_RADIUS.value,
                     outlineWidth = 0.dp,
                     outlineColor = Color.Transparent
-                )
+                )),
+                sizes = MotionButtonDefaults.sizes(fontSize = 16.sp, iconSize = 26.dp)
             )
         }
         return
@@ -543,7 +536,7 @@ private fun AppPickerRow(
 ) {
     val context = LocalContext.current
     val appState = LocalAppState.current
-    val themeRepository = remember(context) { ThemeRepository(context) }
+    val themeRepository = remember(context) { MotionThemeRepository(context) }
     val motionLevel by themeRepository.motionLevel.collectAsState(initial = MotionLevel.MEDIUM)
     val motionSpecs = MotionSpecs.withLevel(motionLevel)
 
@@ -765,7 +758,9 @@ private fun AppPickerRow(
                                     val toggleVal = config[override.first] as? Boolean
                                         ?: spec.toggles.find { it.id == override.first }?.defaultValue
                                         ?: false
-                                    if (toggleVal) {
+                                    val supported = override.second != "open" ||
+                                        ((CounterMath.parse(entity.attributes["supported_features"])?.toInt() ?: 0) and LOCK_FEATURE_OPEN) != 0
+                                    if (toggleVal && supported) {
                                         effectiveAk = override.second
                                     }
                                 }
@@ -880,14 +875,13 @@ private fun AppPickerRow(
                             icon = "check",
                             onClick = optionClick,
                             modifier = Modifier.fillMaxSize(),
-                            fontSize = 17.sp,
-                            iconSize = 22.dp,
-                            defaultState = MotionButtonState(
+                            states = MotionButtonDefaults.states(default = MotionButtonState(
                                 backgroundColor = pickedColor,
                                 contentColor = Color.White,
                                 outlineWidth = 0.dp,
                                 outlineColor = colors.buttonBackground
-                            )
+                            )),
+                            sizes = MotionButtonDefaults.sizes(fontSize = 17.sp, iconSize = 22.dp)
                         )
                         return@Box
                     }
@@ -1110,13 +1104,23 @@ private fun AppCounterRow(
     onUpdated: () -> Unit
 ) {
     val appState = LocalAppState.current
-    val dynamicMin = climateCounterBound(entity, row, isMin = true)
-    val dynamicMax = climateCounterBound(entity, row, isMin = false)
-    val sourceValue = entity.attributes[row.id].asCounterInt() ?: dynamicMin
-    var value by remember(entity.entity_id, row.id, sourceValue) { mutableIntStateOf(sourceValue) }
+    val context = LocalContext.current
+    val attr: (String) -> Double? = { CounterMath.parse(entity.attributes[it]) }
+    val dynamicMin = CounterMath.min(row.id, row.min, attr)
+    val dynamicMax = CounterMath.max(row.id, row.max, attr)
+    val step = CounterMath.step(context, row.id, row.step, attr)
+    val reading = CounterMath.read(row.id, attr)
+    var value by remember(entity.entity_id, row.id, reading) { mutableStateOf(reading.value) }
+    var range by remember(entity.entity_id, row.id, reading) {
+        mutableStateOf(if (reading.isRange) reading.low!! to reading.high!! else null)
+    }
     var pendingCounterSend by remember(entity.entity_id, row.id) { mutableStateOf<Job?>(null) }
-    val canDec = value > dynamicMin
-    val canInc = value < dynamicMax
+    val canDec = value?.let { it > dynamicMin } ?: true
+    val canInc = value?.let { it < dynamicMax } ?: true
+    val unitSuffix = if (CounterMath.isTemperatureRow(row.id)) "°" else "%"
+    val valueText = value?.let { CounterMath.format(it) + unitSuffix }
+        ?: range?.let { (low, high) -> "${CounterMath.format(low)}–${CounterMath.format(high)}$unitSuffix" }
+        ?: "--"
 
     val decIconName = when (val icon = row.decIcon) {
         is String -> icon
@@ -1127,20 +1131,48 @@ private fun AppCounterRow(
         else -> "add"
     }
 
-    fun setCounter(nextValue: Int) {
-        val coercedValue = nextValue.coerceIn(dynamicMin, dynamicMax)
+    fun nudge(direction: Int) {
+        val currentRange = range
+        if (value == null && currentRange != null) {
+            val low = CounterMath.next(currentRange.first, direction, step, dynamicMin, dynamicMax)
+            val high = CounterMath.next(currentRange.second, direction, step, dynamicMin, dynamicMax)
+            range = low to high
+            pendingCounterSend?.cancel()
+            pendingCounterSend = scope.launch {
+                delay(COUNTER_SERVICE_SEND_DELAY_MS)
+                appState.callServiceOptimistically(
+                    entity.entity_id,
+                    entity.entity_id.substringBefore('.'),
+                    "set_temperature",
+                    mapOf(
+                        "entity_id" to entity.entity_id,
+                        "target_temp_low" to CounterMath.serviceNumber(low),
+                        "target_temp_high" to CounterMath.serviceNumber(high)
+                    )
+                ) { ent ->
+                    ent.copy(attributes = ent.attributes.toMutableMap().apply {
+                        put("target_temp_low", low)
+                        put("target_temp_high", high)
+                    })
+                }
+            }
+            return
+        }
+        val from = value ?: CounterMath.startingPoint(attr, dynamicMin, dynamicMax)
+        val coercedValue = CounterMath.next(from, direction, step, dynamicMin, dynamicMax)
         value = coercedValue
+        val number = CounterMath.serviceNumber(coercedValue)
         pendingCounterSend?.cancel()
         pendingCounterSend = scope.launch {
             delay(COUNTER_SERVICE_SEND_DELAY_MS)
             val serviceCall = spec.actions.calls["setCounter:${row.id}"] ?: spec.actions.calls["setCounter"]
             if (serviceCall != null) {
-                val actualService = serviceCall.service.replace("{value}", coercedValue.toString())
+                val actualService = serviceCall.service.replace("{value}", number.toString())
                 val body = mutableMapOf<String, Any>("entity_id" to entity.entity_id)
                 serviceCall.params.forEach { (k, v) ->
                     body[k] = when (v) {
                         "{entity}" -> entity.entity_id
-                        "{value}"  -> coercedValue
+                        "{value}"  -> number
                         else       -> v
                     }
                 }
@@ -1151,7 +1183,7 @@ private fun AppCounterRow(
                     body
                 ) { ent ->
                     val newAttrs = ent.attributes.toMutableMap()
-                    newAttrs[row.id] = coercedValue
+                    newAttrs[row.id] = number
                     ent.copy(attributes = newAttrs)
                 }
             } else {
@@ -1162,11 +1194,11 @@ private fun AppCounterRow(
                     "set_temperature",
                     mapOf(
                         "entity_id" to entity.entity_id,
-                        row.id to coercedValue
+                        row.id to number
                     )
                 ) { ent ->
                     val newAttrs = ent.attributes.toMutableMap()
-                    newAttrs[row.id] = coercedValue
+                    newAttrs[row.id] = number
                     ent.copy(attributes = newAttrs)
                 }
             }
@@ -1183,22 +1215,17 @@ private fun AppCounterRow(
         MotionButton(
             text = "",
             icon = decIconName,
-            onClick = {
-                if (canDec) {
-                    setCounter(value - row.step)
-                }
-            },
+            onClick = { if (canDec) nudge(-1) },
             modifier = Modifier
                 .weight(1f)
                 .height(50.dp),
-            fontSize = 15.sp,
-            iconSize = 24.dp,
-            defaultState = MotionButtonState(
+            states = MotionButtonDefaults.states(default = MotionButtonState(
                 backgroundColor = if (canDec) colors.buttonBackground else colors.buttonDisabledBackground,
                 contentColor = if (canDec) colors.onBackground else colors.onBackgroundVariant,
                 outlineWidth = 0.dp,
                 outlineColor = Color.Transparent
-            )
+            )),
+            sizes = MotionButtonDefaults.sizes(fontSize = 15.sp, iconSize = 24.dp)
         )
 
         // Value
@@ -1207,7 +1234,7 @@ private fun AppCounterRow(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = value.toString(),
+                text = valueText,
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontSize = 26.sp,
                     lineHeight = 28.sp,
@@ -1221,22 +1248,17 @@ private fun AppCounterRow(
         MotionButton(
             text = "",
             icon = incIconName,
-            onClick = {
-                if (canInc) {
-                    setCounter(value + row.step)
-                }
-            },
+            onClick = { if (canInc) nudge(1) },
             modifier = Modifier
                 .weight(1f)
                 .height(50.dp),
-            fontSize = 15.sp,
-            iconSize = 24.dp,
-            defaultState = MotionButtonState(
+            states = MotionButtonDefaults.states(default = MotionButtonState(
                 backgroundColor = if (canInc) colors.buttonBackground else colors.buttonDisabledBackground,
                 contentColor = if (canInc) colors.onBackground else colors.onBackgroundVariant,
                 outlineWidth = 0.dp,
                 outlineColor = Color.Transparent
-            )
+            )),
+            sizes = MotionButtonDefaults.sizes(fontSize = 15.sp, iconSize = 24.dp)
         )
     }
 }
@@ -1284,15 +1306,13 @@ private fun AppButtonsRow(
                 modifier = Modifier
                     .weight(1f)
                     .height(50.dp),
-                fontSize = 15.sp,
-                iconSize = 26.dp,
-                motionLevel = MotionLevel.NONE,
-                defaultState = MotionButtonState(
+                states = MotionButtonDefaults.states(default = MotionButtonState(
                     backgroundColor = colors.buttonBackground,
                     contentColor = colors.onBackground,
                     outlineWidth = 0.dp,
                     outlineColor = Color.Transparent
-                )
+                )),
+                sizes = MotionButtonDefaults.sizes(fontSize = 15.sp, iconSize = 26.dp)
             )
         }
     }
@@ -1304,7 +1324,10 @@ private fun AppDataRow(
     entity: HAEntity,
     colors: AppWidgetColors
 ) {
-    val value = entity.attributes[row.id]?.toString() ?: "--"
+    val number = CounterMath.parse(entity.attributes[row.id])
+    val value = number?.let { CounterMath.format(it) } ?: entity.attributes[row.id]?.toString() ?: "--"
+    val temperatureUnit = com.feldman.ha.api.rememberHaTemperatureUnit(LocalContext.current)
+    val unit = if (row.unit == com.feldman.ha.api.HaUnits.TEMPERATURE) temperatureUnit else row.unit
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1320,7 +1343,7 @@ private fun AppDataRow(
             )
         }
         Text(
-            text = "$value${row.unit ?: ""}",
+            text = "$value${unit ?: ""}",
             style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
             color = colors.onBackground
         )
@@ -1659,25 +1682,6 @@ internal fun evaluateSupported(logic: SupportedLogic?, entity: HAEntity): Boolea
     return true
 }
 
-private fun climateCounterBound(entity: HAEntity, row: CounterRowSpec, isMin: Boolean): Int {
-    val attrName = when {
-        row.id == "target_humidity" && isMin -> "min_humidity"
-        row.id == "target_humidity" -> "max_humidity"
-        isMin -> "min_temp"
-        else -> "max_temp"
-    }
-    return entity.attributes[attrName].asCounterInt()
-        ?: entity.attributes[if (isMin) "min" else "max"].asCounterInt()
-        ?: if (isMin) row.min else row.max
-}
-
-private fun Any?.asCounterInt(): Int? =
-    when (this) {
-        is Number -> toInt()
-        is String -> toIntOrNull() ?: toDoubleOrNull()?.toInt()
-        else -> null
-    }
-
 data class AppWidgetColors(
     val isDark: Boolean,
     val background: Color,
@@ -1692,7 +1696,7 @@ data class AppWidgetColors(
 @Composable
 private fun appWidgetColors(): AppWidgetColors {
     val scheme = MaterialTheme.colorScheme
-    val isDark = isDarkTheme()
+    val isDark = isMotionDarkTheme()
     return AppWidgetColors(
         isDark = isDark,
         background = cardBackgroundColor(),
@@ -1903,7 +1907,7 @@ private fun AppCustomFeatureRow(
     } else {
         val appState = LocalAppState.current
         val context = LocalContext.current
-        val themeRepository = remember(context) { ThemeRepository(context) }
+        val themeRepository = remember(context) { MotionThemeRepository(context) }
         val motionLevel by themeRepository.motionLevel.collectAsState(initial = MotionLevel.MEDIUM)
 
         MotionButton(
@@ -1957,14 +1961,13 @@ private fun AppCustomFeatureRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(50.dp),
-            fontSize = 15.sp,
-            iconSize = 20.dp,
-            defaultState = MotionButtonState(
+            states = MotionButtonDefaults.states(default = MotionButtonState(
                 backgroundColor = colors.buttonBackground,
                 contentColor = colors.onBackground,
                 outlineWidth = 0.dp,
                 outlineColor = Color.Transparent
-            )
+            )),
+            sizes = MotionButtonDefaults.sizes(fontSize = 15.sp, iconSize = 20.dp)
         )
     }
 }

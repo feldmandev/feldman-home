@@ -27,8 +27,7 @@ import com.feldman.ha.ui.navigation.AppState
 import com.feldman.ha.widgets.ROW_STYLE_TOGGLE
 import com.feldman.ha.widgets.orderPickerOptions
 import com.feldman.ha.widgets.pickerOptionKey
-import com.feldman.motion.SettingsScaffold
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 import kotlin.math.roundToInt
 import com.feldman.ha.ui.cards.pickerOptionsForEntity
 import com.feldman.ha.ui.editors.ConditionEditor
@@ -334,8 +333,8 @@ fun CustomFeatureDetailPage(
                 onPick = { cfIcon = it; showCfIconPicker = false }
             )
         }
-        SettingsScaffold(
-            scaffoldModifier = Modifier.fillMaxSize(),
+        MotionScaffold(
+            modifier = Modifier.fillMaxSize(),
             contentWindowInsets = WindowInsets(0.dp),
             topBar = {
                 CenterAlignedTopAppBar(
@@ -358,9 +357,9 @@ fun CustomFeatureDetailPage(
             }
         ) {
             if (isCustomFeature) {
-                title("General")
-            section {
-                item {
+                Title("General")
+            Section {
+                Item {
                     OutlinedTextField(
                         value = cfLabel,
                         onValueChange = { cfLabel = it },
@@ -369,7 +368,7 @@ fun CustomFeatureDetailPage(
                         shape = RoundedCornerShape(12.dp)
                     )
                 }
-                item {
+                Item {
                     OutlinedTextField(
                         value = cfIcon,
                         onValueChange = { cfIcon = it },
@@ -385,9 +384,9 @@ fun CustomFeatureDetailPage(
                 }
             }
 
-        title("Action Type")
-        section {
-            item {
+        Title("Action Type")
+        Section {
+            Item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -448,9 +447,9 @@ fun CustomFeatureDetailPage(
         }
 
         if (cfType == "service") {
-            title("Service Selection")
-            section {
-                item {
+            Title("Service Selection")
+            Section {
+                Item {
                     OutlinedTextField(
                         value = cfServiceSearch,
                         onValueChange = {
@@ -465,7 +464,7 @@ fun CustomFeatureDetailPage(
                         shape = RoundedCornerShape(12.dp)
                     )
                 }
-                item {
+                Item {
                     val filteredServices = remember(cfServiceSearch, availableServices) {
                         val query = cfServiceSearch.trim()
                         if (query.isEmpty()) {
@@ -512,9 +511,9 @@ fun CustomFeatureDetailPage(
         }
 
         if (cfType == "value") {
-            title("Value Configuration")
-            section {
-                item {
+            Title("Value Configuration")
+            Section {
+                Item {
                     OutlinedTextField(
                         value = cfValueTemplate,
                         onValueChange = { cfValueTemplate = it },
@@ -528,7 +527,7 @@ fun CustomFeatureDetailPage(
                 val primaryEntityId = targets.firstOrNull { it["type"] == "entity" }?.get("value")
                 val primaryEntity = allEntities.find { it.entity_id == primaryEntityId }
                 if (primaryEntity != null) {
-                    item {
+                    Item {
                         Text(
                             text = "Quick placeholders for ${primaryEntity.attributes["friendly_name"] ?: primaryEntity.entity_id}:",
                             style = MaterialTheme.typography.bodySmall,
@@ -572,9 +571,9 @@ fun CustomFeatureDetailPage(
             }
         }
 
-        title("Target Selector")
-        section {
-            item {
+        Title("Target Selector")
+        Section {
+            Item {
                 var targetSearch by remember { mutableStateOf("") }
 
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -756,10 +755,10 @@ fun CustomFeatureDetailPage(
         if (cfType == "service" && cfSelectedService.isNotEmpty()) {
             val schema = SERVICE_SCHEMAS[cfSelectedService].orEmpty()
             if (schema.isNotEmpty()) {
-                title("Service Parameters")
-                section {
+                Title("Service Parameters")
+                Section {
                     schema.forEach { param ->
-                        item {
+                        Item {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     text = param.label,
@@ -854,9 +853,9 @@ fun CustomFeatureDetailPage(
                 }
             }
 
-            title("Custom Parameters")
-            section {
-                item {
+            Title("Custom Parameters")
+            Section {
+                Item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -879,7 +878,7 @@ fun CustomFeatureDetailPage(
                 }
 
                 if (customParams.isEmpty()) {
-                    item {
+                    Item {
                         Text(
                             text = "No custom parameters added.",
                             style = MaterialTheme.typography.bodyMedium,
@@ -889,7 +888,7 @@ fun CustomFeatureDetailPage(
                     }
                 } else {
                     customParams.forEachIndexed { idx, pair ->
-                        item {
+                        Item {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -931,11 +930,11 @@ fun CustomFeatureDetailPage(
     } else {
         if (isPicker && specRow is com.feldman.ha.widgets.PickerRowSpec) {
             specRow.style?.let { styleSpec ->
-                title("Style")
-                section {
+                Title("Style")
+                Section {
                     styleSpec.options.forEach { option ->
                         val selected = (rowStyle ?: styleSpec.default) == option.id
-                        choiceItem(
+                        ChoiceItem(
                             key = option.id,
                             title = option.label,
                             selected = selected,
@@ -948,8 +947,8 @@ fun CustomFeatureDetailPage(
             // A single toggle has no options to show or hide, so the list below would be a
             // control with no effect.
             if (specRow.style == null || (rowStyle ?: specRow.style!!.default) != ROW_STYLE_TOGGLE) {
-            title("Options Visibility")
-            section {
+            Title("Options Visibility")
+            Section {
                 // Only the options this entity actually supports (built-ins filtered by
                 // supportedIf + the entity's real dynamic modes) — the same list the card and
                 // sheet render. Iterating the static spec options listed every theoretical mode
@@ -957,7 +956,7 @@ fun CustomFeatureDetailPage(
                 val pickerEntity = allEntities.find { it.entity_id == entityId }
                     ?: HAEntity(entityId, "", emptyMap())
                 pickerOptionsForEntity(specRow, pickerEntity).forEach { opt ->
-                    item {
+                    Item {
                         val isHidden = opt.id in hiddenOptions
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -990,9 +989,9 @@ fun CustomFeatureDetailPage(
             visibilityConditions.all { evaluateSettingsCondition(it, allEntities, context) }
         }
         val overallStatus = if (visibilityConditions.isEmpty()) "" else if (isOverallVisible) " (Visible)" else " (Hidden)"
-        title("Visibility Conditions$overallStatus")
-        section {
-            item {
+        Title("Visibility Conditions$overallStatus")
+        Section {
+            Item {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     var showDropdown by remember { mutableStateOf(false) }
                     
@@ -1070,7 +1069,7 @@ fun CustomFeatureDetailPage(
             }
         }
 
-        item {
+        Item {
             Spacer(Modifier.height(128.dp))
         }
     }

@@ -33,15 +33,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.dp
 import com.feldman.ha.ui.cards.CardBackgroundSetting
 import com.feldman.ha.ui.cards.ExpressiveCanvasSetting
-import com.feldman.motion.MotionLevel
-import com.feldman.motion.SettingsScaffold
-import com.feldman.motion.ThemeRepository
-import com.feldman.motion.isDarkTheme
-import com.feldman.motion.rememberSymbolPainter
-import com.feldman.motion.themeColors
+import com.feldman.motion.*
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.Switch
@@ -56,7 +52,7 @@ fun AppearancePage(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val themeRepository = remember(context) { ThemeRepository(context) }
+    val themeRepository = remember(context) { MotionThemeRepository(context) }
     val scope = rememberCoroutineScope()
 
     // One switch over what used to be two settings: tinted card/widget surfaces and the tinted
@@ -68,196 +64,92 @@ fun AppearancePage(
         )
     }
 
-    val themeMode by themeRepository.themeMode.collectAsState(initial = 0)
-    val themeColor by themeRepository.themeColor.collectAsState(initial = 0)
-    val dynamicColor by themeRepository.dynamicColor.collectAsState(initial = true)
-    val tintPalette by themeRepository.tintPalette.collectAsState(initial = false)
-    val motionLevel by themeRepository.motionLevel.collectAsState(initial = MotionLevel.MEDIUM)
-    val useDark = isDarkTheme()
+    val themeMode by themeRepository.themeMode.collectAsState(initial = themeRepository.initialThemeMode)
+    val themeColor by themeRepository.themeColor.collectAsState(initial = themeRepository.initialThemeColor)
+    val dynamicColor by themeRepository.dynamicColor.collectAsState(initial = themeRepository.initialDynamicColor)
+    val paletteStyle by themeRepository.paletteStyle.collectAsState(initial = themeRepository.initialPaletteStyle)
+    val oledBlack by themeRepository.oledBlack.collectAsState(initial = themeRepository.initialOledBlack)
+    val motionLevel by themeRepository.motionLevel.collectAsState(initial = themeRepository.initialMotionLevel)
+    val useDark = isMotionDarkTheme()
+    val seeds = MotionThemeDefaults.SeedColors
+    val seedColors = remember(useDark) { seeds.map { if (useDark) it.dark else it.light } }
+    val seedColor = seedColors[themeColor.coerceIn(seedColors.indices)]
+    // The wallpaper's own accent, so the dynamic swatch previews what picking it gives.
+    val wallpaperColor = colorResource(if (useDark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
+    val motionLevels = listOf(MotionLevel.NONE, MotionLevel.LOW, MotionLevel.MEDIUM, MotionLevel.HIGH)
 
-    SettingsScaffold(
-        scaffoldModifier = Modifier.fillMaxSize(),
+    MotionScaffold(
+        modifier = Modifier.fillMaxSize(),
         topBar = { SettingsTopBar("Appearance", onBack) }
     ) {
-        title("Appearance")
-        section {
-            listOf(
-                Triple(0, "System", "brightness_auto"),
-                Triple(1, "Light", "light_mode"),
-                Triple(2, "Dark", "dark_mode")
-            ).forEach { (id, label, icon) ->
-                choiceItem(
-                    key = id,
-                    title = label,
-                    icon = rememberSymbolPainter(icon),
-                    selected = themeMode == id,
-                    // Same constraint as the Motion picker below: the item's selected content is
-                    // always onPrimary, so the selected fill has to be primary.
-                    containerColor = if (themeMode == id) colorScheme.primary else colorScheme.surfaceContainerHigh,
-                    onClick = {
-                        scope.launch { themeRepository.setThemeMode(id) }
-                    }
-                )
-            }
+        Title("Theme")
+        Section {
+            SegmentedPickerItem(
+                options = listOf("System", "Light", "Dark"),
+                icons = listOf(
+                    rememberSymbolPainter("brightness_auto"),
+                    rememberSymbolPainter("light_mode"),
+                    rememberSymbolPainter("dark_mode")
+                ),
+                selectedIndex = themeMode.coerceIn(0, 2),
+                onSelected = { scope.launch { themeRepository.setThemeMode(it) } }
+            )
+            SwitchItem(
+                title = "OLED black",
+                description = "Pure black backgrounds in dark theme",
+                icon = rememberSymbolPainter("contrast"),
+                checked = oledBlack,
+                onCheckedChange = { scope.launch { themeRepository.setOledBlack(it) } }
+            )
         }
 
-        title("Theme color")
-        section {
-            item(padding = 0.dp) {
-                ExpressiveDesignSetting(
-                    enabled = expressiveDesign,
-                    onEnabledChange = { enabled ->
-                        expressiveDesign = enabled
-                        CardBackgroundSetting.setUseSecondary(context, enabled)
-                        ExpressiveCanvasSetting.setEnabled(context, enabled)
+        Title("Color")
+        Section {
+            ColorPickerItem(
+                colors = seedColors,
+                selectedIndex = if (dynamicColor) -1 else themeColor,
+                onSelected = { index ->
+                    scope.launch {
+                        themeRepository.setDynamicColor(false)
+                        themeRepository.setThemeColor(index)
                     }
-                )
-            }
-            switchItem(
-                title = "Dynamic color",
-                description = "Match colors to your wallpaper",
-                checked = dynamicColor == true,
-                onCheckedChange = { checked ->
-                    scope.launch { themeRepository.setDynamicColor(checked) }
-                }
-            )
-            switchItem(
-                title = "Vibrant palette",
-                description = "Use higher saturation tones",
-                checked = tintPalette,
-                onCheckedChange = { checked ->
-                    scope.launch { themeRepository.setTintPalette(checked) }
                 },
-                visible = dynamicColor != true
+                dynamicColor = MotionDynamicColorSwatch(
+                    color = wallpaperColor,
+                    selected = dynamicColor,
+                    onSelected = { scope.launch { themeRepository.setDynamicColor(true) } },
+                    icon = rememberSymbolPainter("wallpaper")
+                )
             )
-            pickerItem(
-                visible = dynamicColor != true,
-                padding = 12.dp
-            ) {
-                val pickerEnabled = dynamicColor != true
-
-                LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .alpha(if (pickerEnabled) 1f else 0.45f),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    itemsIndexed(themeColors) { index, pair ->
-                        val displayColor = if (useDark) pair.dark else pair.light
-                        ColorPickerItem(
-                            color = displayColor,
-                            selected = themeColor == index,
-                            outlineColor = colorScheme.onBackground,
-                            onClick = {
-                                if (pickerEnabled) {
-                                    scope.launch { themeRepository.setThemeColor(index) }
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        title("Motion")
-        section {
-            listOf(
-                Triple(MotionLevel.NONE, "None", "stop_circle"),
-                Triple(MotionLevel.LOW, "Low", "trail_length_short"),
-                Triple(MotionLevel.MEDIUM, "Medium", "trail_length_medium"),
-                Triple(MotionLevel.HIGH, "High", "trail_length")
-            ).forEach { (level, label, icon) ->
-                choiceItem(
-                    key = level.id,
-                    title = label,
-                    icon = rememberSymbolPainter(icon),
-                    selected = motionLevel == level,
-                    // ChoiceSettingsItem hardcodes its selected label and icon to onPrimary, so
-                    // the container has to be primary for the pair to have any contrast —
-                    // onPrimary over primaryContainer is two dark tones in a dark theme.
-                    containerColor = if (motionLevel == level) colorScheme.primary else colorScheme.surfaceContainerHigh,
-                    onClick = {
-                        scope.launch { themeRepository.setMotionLevel(level) }
-                    }
+            Item(visible = !dynamicColor) {
+                MotionPalettePicker(
+                    selected = paletteStyle,
+                    seedColor = seedColor,
+                    onSelected = { scope.launch { themeRepository.setPaletteStyle(it) } },
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
+            SwitchItem(
+                title = "Expressive design",
+                description = "Tinted cards and widgets, with an accented page canvas",
+                icon = rememberSymbolPainter("auto_awesome"),
+                checked = expressiveDesign,
+                onCheckedChange = { enabled ->
+                    expressiveDesign = enabled
+                    CardBackgroundSetting.setUseSecondary(context, enabled)
+                    ExpressiveCanvasSetting.setEnabled(context, enabled)
+                    scope.launch { themeRepository.setExpressiveDesign(enabled) }
+                }
+            )
         }
 
-        item {
-            Spacer(Modifier.height(120.dp))
+        Title("Motion")
+        Section {
+            SegmentedPickerItem(
+                options = listOf("None", "Low", "Medium", "High"),
+                selectedIndex = motionLevels.indexOf(motionLevel).coerceAtLeast(0),
+                onSelected = { scope.launch { themeRepository.setMotionLevel(motionLevels[it]) } }
+            )
         }
     }
-}
-
-/**
- * Switch row with a leading icon. The settings DSL's own [switchItem] has no icon slot, so this
- * mirrors its layout — same 15sp medium title, same onSurfaceVariant description, one shared
- * interaction source so the ripple covers the whole row.
- */
-@Composable
-private fun ExpressiveDesignSetting(
-    enabled: Boolean,
-    onEnabledChange: (Boolean) -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(
-                interactionSource = interactionSource,
-                indication = ripple(bounded = true, color = colorScheme.primary.copy(alpha = 0.12f)),
-                role = Role.Switch
-            ) { onEnabledChange(!enabled) }
-            .padding(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            painter = rememberSymbolPainter("animation"),
-            contentDescription = null,
-            tint = if (enabled) colorScheme.primary else colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(24.dp)
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Expressive design",
-                fontSize = 15.sp,
-                lineHeight = 18.sp,
-                fontWeight = FontWeight.Medium,
-                color = colorScheme.onSurface
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "Tinted cards and widgets, with an accented page canvas",
-                fontSize = 15.sp,
-                lineHeight = 18.sp,
-                color = colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(
-            checked = enabled,
-            onCheckedChange = onEnabledChange,
-            interactionSource = interactionSource
-        )
-    }
-}
-
-@Composable
-private fun ColorPickerItem(
-    color: Color,
-    selected: Boolean,
-    outlineColor: Color,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(color)
-            .clickable(onClick = onClick)
-            .then(
-                if (selected) Modifier.border(3.dp, outlineColor, CircleShape)
-                else Modifier
-            )
-    )
 }

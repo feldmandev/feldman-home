@@ -43,10 +43,11 @@ import com.feldman.ha.ui.setup.HomeAssistantDiscoveryEvent
 import com.feldman.ha.ui.setup.discoverHomeAssistantInstances
 import com.feldman.ha.ui.setup.normalizeHomeAssistantUrl
 import com.feldman.ha.ui.setup.rememberRotatingSymbolPainter
-import com.feldman.motion.MotionButton
-import com.feldman.motion.MotionButtonState
-import com.feldman.motion.SettingsScaffold
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.ha.api.HaUnits
+import com.feldman.ha.api.rememberHaTemperatureUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.feldman.motion.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -151,16 +152,18 @@ fun ConnectionSettingsPage(
     }
 
     DisposableEffect(Unit) { onDispose { scanJob?.cancel() } }
+    val temperatureUnit = rememberHaTemperatureUnit(context)
+    var unitSystem by remember(context) { mutableStateOf(HaUnits.systemName(context)) }
 
     Box(Modifier.fillMaxSize()) {
-        SettingsScaffold(
+        MotionScaffold(
             title = "Connection",
-            scaffoldModifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize(),
             topBar = { SettingsTopBar("Connection", onBack) }
         ) {
-            title("Instance")
-            section {
-                item(padding = 16.dp) {
+            Title("Instance")
+            Section {
+                Item(padding = 16.dp) {
                     SettingsTextField(
                         value = baseUrl,
                         onValueChange = {
@@ -175,25 +178,23 @@ fun ConnectionSettingsPage(
                         )
                     )
                 }
-                pageItem(
+                PageItem(
                     title = if (isScanning) "Searching…" else "Search local network",
                     description = "Find Home Assistant with mDNS discovery",
                     icon = rememberRotatingSymbolPainter(
                         if (isScanning) "sync" else "travel_explore",
                         isRotating = isScanning
                     ),
-                    backgroundColor = colorScheme.secondaryContainer,
-                    iconColor = colorScheme.onSecondaryContainer,
+                    iconStyle = MotionSectionDefaults.iconStyle(containerColor = colorScheme.secondaryContainer, contentColor = colorScheme.onSecondaryContainer),
                     onClick = { if (!isScanning) requestScan() }
                 )
                 discovered.forEach { instance ->
-                    pageItem(
+                    PageItem(
                         key = instance.url,
                         title = instance.name,
                         description = instance.url,
                         icon = rememberSymbolPainter("home_assistant"),
-                        backgroundColor = colorScheme.tertiaryContainer,
-                        iconColor = colorScheme.onTertiaryContainer,
+                        iconStyle = MotionSectionDefaults.iconStyle(containerColor = colorScheme.tertiaryContainer, contentColor = colorScheme.onTertiaryContainer),
                         onClick = {
                             baseUrl = instance.url
                             oauthSession = null
@@ -204,9 +205,33 @@ fun ConnectionSettingsPage(
                 }
             }
 
-            title("Sign in")
-            section {
-                item(padding = 16.dp) {
+            if (HomeAssistantAuth.hasCredentials(context)) {
+                Title("Home Assistant")
+                Section {
+                    // Read-only on purpose: Home Assistant owns the unit system, and every value the
+                    // app shows arrives in it. Tapping re-reads it after a change on the server.
+                    PageItem(
+                        title = "Units",
+                        description = buildString {
+                            append(unitSystem ?: "Not loaded yet")
+                            append(" · ").append(temperatureUnit)
+                            append(" · Set in Home Assistant")
+                        },
+                        icon = rememberSymbolPainter("thermostat"),
+                        iconStyle = MotionSectionDefaults.iconStyle(containerColor = colorScheme.secondaryContainer, contentColor = colorScheme.onSecondaryContainer),
+                        onClick = {
+                            scope.launch {
+                                withContext(Dispatchers.IO) { HaUnits.refresh(context) }
+                                unitSystem = HaUnits.systemName(context)
+                            }
+                        }
+                    )
+                }
+            }
+
+            Title("Sign in")
+            Section {
+                Item(padding = 16.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         MotionButton(
                             text = "Log in with Home Assistant",
@@ -221,14 +246,13 @@ fun ConnectionSettingsPage(
                                 }
                             },
                             modifier = Modifier.fillMaxWidth().height(56.dp),
-                            fontSize = 18.sp,
-                            iconSize = 20.dp,
-                            defaultState = MotionButtonState(
+                            states = MotionButtonDefaults.states(default = MotionButtonState(
                                 backgroundColor = colorScheme.primary,
                                 contentColor = colorScheme.onPrimary,
                                 outlineWidth = 0.dp,
                                 outlineColor = colorScheme.outline
-                            )
+                            )),
+                            sizes = MotionButtonDefaults.sizes(fontSize = 18.sp, iconSize = 20.dp)
                         )
                         Text(
                             text = "Or keep using a manually created long-lived access token.",
@@ -261,8 +285,8 @@ fun ConnectionSettingsPage(
             }
 
             if (statusMessage != null) {
-                section {
-                    item(padding = 16.dp) {
+                Section {
+                    Item(padding = 16.dp) {
                         Text(
                             text = statusMessage.orEmpty(),
                             color = if (statusIsError) colorScheme.error else colorScheme.onSurface,
@@ -273,7 +297,7 @@ fun ConnectionSettingsPage(
             }
 
             // Clears the save dock, which floats over the scrolling content.
-            item { Spacer(Modifier.height(128.dp)) }
+            Item { Spacer(Modifier.height(128.dp)) }
         }
 
         SettingsSaveDock(

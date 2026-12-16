@@ -31,10 +31,7 @@ import com.feldman.ha.mobile.MobileAppSensorService
 import com.feldman.ha.mobile.MobileAppSensorUpdateWorker
 import com.feldman.ha.mobile.MobileAppSensors
 import com.feldman.ha.mobile.MobileSensorDefinition
-import com.feldman.motion.MotionButton
-import com.feldman.motion.MotionButtonState
-import com.feldman.motion.SettingsScaffold
-import com.feldman.motion.rememberSymbolPainter
+import com.feldman.motion.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -134,14 +131,14 @@ fun PhoneSettingsPage(onBack: () -> Unit) {
         syncSensors()
     }
 
-    SettingsScaffold(
+    MotionScaffold(
         title = "Phone",
-        scaffoldModifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         topBar = { SettingsTopBar("Phone", onBack) }
     ) {
-        title("Mobile app")
-        section {
-            item(padding = 16.dp) {
+        Title("Mobile app")
+        Section {
+            Item(padding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         text = if (registered) {
@@ -171,14 +168,13 @@ fun PhoneSettingsPage(onBack: () -> Unit) {
                         enabled = !busy,
                         onClick = ::registerPhone,
                         modifier = Modifier.fillMaxWidth().height(56.dp),
-                        fontSize = 18.sp,
-                        iconSize = 20.dp,
-                        defaultState = MotionButtonState(
+                        states = MotionButtonDefaults.states(default = MotionButtonState(
                             backgroundColor = colorScheme.primary,
                             contentColor = colorScheme.onPrimary,
                             outlineWidth = 0.dp,
                             outlineColor = colorScheme.outline
-                        )
+                        )),
+                        sizes = MotionButtonDefaults.sizes(fontSize = 18.sp, iconSize = 20.dp)
                     )
                     if (status != null) {
                         Text(
@@ -189,7 +185,7 @@ fun PhoneSettingsPage(onBack: () -> Unit) {
                     }
                 }
             }
-            item(padding = 16.dp, visible = registered) {
+            Item(padding = 16.dp, visible = registered) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsTextField(
                         value = deviceName,
@@ -221,18 +217,17 @@ fun PhoneSettingsPage(onBack: () -> Unit) {
                             }
                         },
                         modifier = Modifier.fillMaxWidth().height(48.dp),
-                        fontSize = 16.sp,
-                        iconSize = 18.dp,
-                        defaultState = MotionButtonState(
+                        states = MotionButtonDefaults.states(default = MotionButtonState(
                             backgroundColor = colorScheme.secondaryContainer,
                             contentColor = colorScheme.onSecondaryContainer,
                             outlineWidth = 0.dp,
                             outlineColor = colorScheme.outline
-                        )
+                        )),
+                        sizes = MotionButtonDefaults.sizes(fontSize = 16.sp, iconSize = 18.dp)
                     )
                 }
             }
-            switchItem(
+            SwitchItem(
                 title = "Live updates",
                 description = "Report changes as they happen instead of every 15 minutes. " +
                     "Shows a permanent notification, which Android requires to watch device state.",
@@ -249,10 +244,10 @@ fun PhoneSettingsPage(onBack: () -> Unit) {
         // every Wi-Fi reading to reach the battery ones is the thing that makes a settings page
         // feel like a dump.
         MobileAppSensors.definitions.groupBy { it.category }.forEach { (category, sensors) ->
-        title(category.label)
-        section {
+        Title(category.label)
+        Section {
             sensors.forEach { sensor ->
-                item(key = sensor.id, padding = 16.dp) {
+                Item(key = sensor.id, padding = 16.dp) {
                     val enabled = sensorEnabled[sensor.id] == true
                     val hasPermission = MobileAppSensors.hasRequiredPermissions(context, sensor)
                     Row(
