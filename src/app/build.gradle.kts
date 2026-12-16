@@ -135,8 +135,8 @@ extensions.configure<ApplicationExtension> {
         applicationId = "com.feldman.ha"
         minSdk = 31
         targetSdk = 37
-        versionCode = 10
-        versionName = "1.0.3"
+        versionCode = 11
+        versionName = "1.0.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -68,14 +68,24 @@ object HomeAssistantAuth {
         )
     }
 
+    /** A different server has different entities: its cached dashboard must not be shown. */
+    private fun forgetDashboardIfServerChanged(context: Context, newUrl: String) {
+        val oldUrl = prefs(context).getString("url", null)?.trimEnd('/')
+        if (!oldUrl.isNullOrBlank() && oldUrl != newUrl.trimEnd('/')) {
+            com.feldman.ha.DashboardSnapshotCache.clear(context)
+        }
+    }
+
     fun saveOAuthSession(
         context: Context,
         baseUrl: String,
         frigateUrl: String,
         session: HomeAssistantOAuthSession
     ) {
+        val url = normalizeHomeAssistantRootUrl(baseUrl).trimEnd('/')
+        forgetDashboardIfServerChanged(context, url)
         prefs(context).edit {
-            putString("url", normalizeHomeAssistantRootUrl(baseUrl).trimEnd('/'))
+            putString("url", url)
             putString(KEY_ACCESS_TOKEN, session.accessToken)
             putString("frigate_url", frigateUrl)
             putString(KEY_REFRESH_TOKEN, session.refreshToken)
@@ -91,6 +101,7 @@ object HomeAssistantAuth {
         token: String,
         frigateUrl: String
     ) {
+        forgetDashboardIfServerChanged(context, baseUrl)
         prefs(context).edit {
             putString("url", baseUrl)
             putString(KEY_ACCESS_TOKEN, token)

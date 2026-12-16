@@ -29,6 +29,14 @@ object DashboardSnapshotCache {
             .getOrDefault(emptyList())
     }
 
+    /** Drops the snapshot, e.g. after switching to another Home Assistant server. */
+    fun clear(context: Context) {
+        runCatching {
+            file(context).delete()
+            File(file(context).parentFile, "$FILE_NAME.tmp").delete()
+        }.onFailure { Log.w(TAG, "Could not clear snapshot", it) }
+    }
+
     /** Saves the entities in [ids]; a duplicated card's id carries a "#copy" suffix. */
     suspend fun save(context: Context, states: List<HAEntity>, ids: Collection<String>) {
         val wanted = ids.mapTo(HashSet()) { it.substringBefore('#') }
