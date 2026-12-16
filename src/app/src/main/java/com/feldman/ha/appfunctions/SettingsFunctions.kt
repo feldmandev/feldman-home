@@ -24,13 +24,13 @@ class SettingsFunctions(private val repository: AppSettingsRepository) {
      * Reads settings.
      *
      * @param appFunctionContext The context in which the AppFunction is executed.
-     * @param keys Setting keys from describeSettings; empty means all.
+     * @param keys Setting keys from describeSettings; omit for all.
      * @return The settings' current values.
      */
     @AppFunction(isDescribedByKDoc = true)
-    suspend fun getSettings(appFunctionContext: AppFunctionContext, keys: List<String>): List<SettingValue> {
+    suspend fun getSettings(appFunctionContext: AppFunctionContext, keys: List<String>? = null): List<SettingValue> {
         val specs = repository.specs()
-        val wanted = if (keys.isEmpty()) specs else keys.map { key -> specs.firstOrNull { it.key == key } ?: unknown(key, specs) }
+        val wanted = if (keys.isNullOrEmpty()) specs else keys.map { key -> specs.firstOrNull { it.key == key } ?: unknown(key, specs) }
         return wanted.map { SettingValue(it.key, repository.read(it.key)) }
     }
 
