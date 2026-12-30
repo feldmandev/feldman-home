@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: August 2, 2026
+Last updated: December 30, 2026
 
 Feldman Home is an independent Android client that connects directly to Home Assistant and, when configured, Frigate services chosen by the user.
 
@@ -19,6 +19,10 @@ The app communicates with:
 - devices on the local network during user-requested Home Assistant discovery.
 
 Demo camera imagery is bundled with the app and does not contact an image-hosting service. Data sent to a user-selected Home Assistant or Frigate instance is governed by that service and its operator.
+
+## Assistant apps
+
+On Android versions that support app functions, an assistant that Android itself trusts can use Feldman Home on the user's behalf: read the states of Home Assistant entities, control them, and change the app's settings, screensaver and widgets. The Home Assistant address and credential are never given to the assistant. What the assistant does with the information it reads is governed by that assistant's own privacy policy.
 
 ## Permissions
 
