@@ -1,0 +1,7 @@
+<!-- Themed icon: the same house in one colour, door cut out. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="192" android:viewportHeight="192">
+    <group android:translateX="32" android:translateY="32">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M50.25 18.49C58.22 12.70 69.78 12.70 77.75 18.49L103.03 36.86C111.01 42.65 114.58 53.64 111.53 63.02L101.88 92.73C98.83 102.11 89.48 108.90 79.62 108.90L77 108.900V76.100A13 13 0 0 0 51 76.100V108.900L48.38 108.90C38.52 108.90 29.17 102.11 26.12 92.73L16.47 63.02C13.42 53.64 16.99 42.65 24.97 36.86Z" />
+    </group>
+</vector>
